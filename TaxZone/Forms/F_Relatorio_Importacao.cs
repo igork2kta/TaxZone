@@ -17,7 +17,7 @@ namespace TaxZone
         {
             InitializeComponent();
 
-            tb_usuario.Text = Config.UsuarioTax;
+            cb_usuario.SelectedIndex = 0;
             cb_acao_botao_relatorio.SelectedIndex = 0;
             cb_empresa.DataSource = Empresa.ListaEmpresas;
         }
@@ -26,7 +26,7 @@ namespace TaxZone
         {
             InitializeComponent();
 
-            tb_usuario.Text = Config.UsuarioTax;
+            cb_usuario.SelectedIndex = 0;
             cb_acao_botao_relatorio.SelectedIndex = 0;
             cb_empresa.DataSource = Empresa.ListaEmpresas;
             cb_empresa.SelectedItem = empresa;
@@ -45,7 +45,7 @@ namespace TaxZone
             ParametrosRelatorioImportacao parametros = new(
                     dtp_inicio.Value,
                     dtp_fim.Value,
-                    tb_usuario.Text,
+                    cb_usuario.Text,
                     estabelecimento,
                     tb_descricao.Text.ToUpper());
 

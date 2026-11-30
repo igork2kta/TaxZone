@@ -37,7 +37,6 @@
             label2 = new Label();
             label3 = new Label();
             label4 = new Label();
-            tb_usuario = new TextBox();
             cb_estabelecimento = new ComboBox();
             tb_descricao = new TextBox();
             bt_pesquisar = new Button();
@@ -50,6 +49,7 @@
             ckb_fracionar = new CheckBox();
             cb_empresa = new ComboBox();
             label6 = new Label();
+            cb_usuario = new ComboBox();
             ((System.ComponentModel.ISupportInitialize)dgv_relatorio_importacao).BeginInit();
             ((System.ComponentModel.ISupportInitialize)pb_loading).BeginInit();
             SuspendLayout();
@@ -114,13 +114,6 @@
             label4.Size = new Size(61, 15);
             label4.TabIndex = 59;
             label4.Text = "Descrição:";
-            // 
-            // tb_usuario
-            // 
-            tb_usuario.Location = new Point(607, 13);
-            tb_usuario.Name = "tb_usuario";
-            tb_usuario.Size = new Size(126, 23);
-            tb_usuario.TabIndex = 60;
             // 
             // cb_estabelecimento
             // 
@@ -256,11 +249,21 @@
             label6.TabIndex = 72;
             label6.Text = "Empresa:";
             // 
+            // cb_usuario
+            // 
+            cb_usuario.FormattingEnabled = true;
+            cb_usuario.Items.AddRange(new object[] { "TAX-AUTOMATION", "Energisa.ips10", "Energisa.jssn", "Energisa.dcd5", "Emergisa.kno9" });
+            cb_usuario.Location = new Point(607, 13);
+            cb_usuario.Name = "cb_usuario";
+            cb_usuario.Size = new Size(121, 23);
+            cb_usuario.TabIndex = 73;
+            // 
             // F_Relatorio_Importacao
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(1057, 422);
+            Controls.Add(cb_usuario);
             Controls.Add(label6);
             Controls.Add(cb_empresa);
             Controls.Add(ckb_fracionar);
@@ -273,7 +276,6 @@
             Controls.Add(bt_pesquisar);
             Controls.Add(tb_descricao);
             Controls.Add(cb_estabelecimento);
-            Controls.Add(tb_usuario);
             Controls.Add(label4);
             Controls.Add(label3);
             Controls.Add(label2);
@@ -300,7 +302,6 @@
         private Label label2;
         private Label label3;
         private Label label4;
-        private TextBox tb_usuario;
         private ComboBox cb_estabelecimento;
         private TextBox tb_descricao;
         private Button bt_pesquisar;
@@ -313,5 +314,6 @@
         private CheckBox ckb_fracionar;
         private ComboBox cb_empresa;
         private Label label6;
+        private ComboBox cb_usuario;
     }
 }

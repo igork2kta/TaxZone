@@ -12,6 +12,13 @@ namespace TaxZone.Services
         public static List<TaxContext> contextos = new();
 
         private static readonly HttpClient _client = new HttpClient();
+        private static readonly SemaphoreSlim _browserLock = new(1, 1);
+        private static IPlaywright? _playwright;
+        private static IBrowser? _browser;
+        private static IBrowserContext? _browserContext;
+        private static IPage? _browserPage;
+        private static bool _browserHeadless;
+        private static string? _browserUrl;
 
 
         public static TaxContext GetContext(string empresa)
@@ -32,19 +39,151 @@ namespace TaxZone.Services
 
         public static async Task<string> GetCookie(string usuario,string senha,bool headless = false)
         {
-            const string url = "https://www.onesourcetax.com/auth/signin?OSTarget=https:%2F%2Fwww.onesourcetax.com";
-
-            using var playwright = await Playwright.CreateAsync();
-
-            await using var browser = await playwright.Chromium.LaunchAsync(
-                new BrowserTypeLaunchOptions
+            await _browserLock.WaitAsync();
+            try
+            {
+                await CloseBrowserSessionAsync();
+                try
                 {
-                    Channel = "msedge",
-                    Headless = headless
+                    await CreateBrowserSessionAsync(headless);
+                    string cookie = await LoginAsync(_browserContext!, usuario, senha);
+                    _browserUrl = _browserPage!.Url;
+                    await _browserContext!.UnrouteAsync("**/*");
+                    if (!headless)
+                        await TaxBrowserWindow.SetVisibleAsync(_browser!, false);
+                    return cookie;
+                }
+                catch
+                {
+                    await CloseBrowserSessionAsync();
+                    throw;
+                }
+            }
+            finally
+            {
+                _browserLock.Release();
+            }
+        }
+
+        public static async Task OpenTaxBrowserAsync()
+        {
+            await _browserLock.WaitAsync();
+            try
+            {
+                if (_browser?.IsConnected != true || _browserContext == null || _browserUrl == null)
+                    throw new InvalidOperationException("Faça login pelo botão Login antes de abrir o Tax. Se o navegador foi fechado, faça login novamente.");
+
+                if (_browserHeadless)
+                {
+                    string storageState = await _browserContext.StorageStateAsync();
+                    string url = _browserUrl;
+                    await CloseBrowserSessionAsync();
+                    try
+                    {
+                        await CreateBrowserSessionAsync(false, storageState);
+                        _browserUrl = url;
+                    }
+                    catch
+                    {
+                        await CloseBrowserSessionAsync();
+                        throw;
+                    }
+                }
+
+                if (_browserPage == null || _browserPage.IsClosed)
+                    _browserPage = await _browserContext!.NewPageAsync();
+
+                await _browserPage.GotoAsync(_browserUrl, new()
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded
                 });
+                await TaxBrowserWindow.SetVisibleAsync(_browser!, true);
+                await _browserPage.BringToFrontAsync();
+            }
+            finally
+            {
+                _browserLock.Release();
+            }
+        }
 
-            var context = await browser.NewContextAsync();
+        private static async Task CreateBrowserSessionAsync(bool headless, string? storageState = null)
+        {
+            var uiContext = SynchronizationContext.Current
+                ?? throw new InvalidOperationException("Abra o navegador do Tax pela interface do aplicativo.");
 
+            _playwright = await Playwright.CreateAsync();
+            _browser = await _playwright.Chromium.LaunchAsync(new()
+            {
+                Channel = "msedge",
+                Headless = headless
+            });
+            _browserContext = await _browser.NewContextAsync(new()
+            {
+                StorageState = storageState,
+                ViewportSize = ViewportSize.NoViewport,
+                AcceptDownloads = true
+            });
+            _browserContext.Page += (_, page) =>
+                page.Download += (_, download) =>
+                    uiContext.Post(async _ => await SaveBrowserDownloadAsync(download), null);
+            _browserHeadless = headless;
+        }
+
+        private static async Task SaveBrowserDownloadAsync(IDownload download)
+        {
+            try
+            {
+                using var dialog = new SaveFileDialog
+                {
+                    Title = "Salvar download do Tax",
+                    FileName = Path.GetFileName(download.SuggestedFilename),
+                    InitialDirectory = Config.DiretorioPadraoSaida,
+                    Filter = "Todos os arquivos (*.*)|*.*",
+                    OverwritePrompt = true
+                };
+
+                if (dialog.ShowDialog() != DialogResult.OK)
+                {
+                    await download.CancelAsync();
+                    return;
+                }
+
+                await download.SaveAsAsync(dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Erro no download do Tax", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static async Task CloseBrowserSessionAsync()
+        {
+            try
+            {
+                if (_browser != null)
+                    await _browser.CloseAsync();
+            }
+            finally
+            {
+                DisposeBrowserSession();
+            }
+        }
+
+        public static void DisposeBrowserSession()
+        {
+            _playwright?.Dispose();
+            _playwright = null;
+            _browser = null;
+            _browserContext = null;
+            _browserPage = null;
+            _browserUrl = null;
+            _browserHeadless = false;
+        }
+
+        private static async Task<string> LoginAsync(IBrowserContext context, string usuario, string senha)
+        {
+            const string url = "https://www.onesourcetax.com/auth/signin?OSTarget=https:%2F%2Fwww.onesourcetax.com";
+           
             // Bloqueia recursos que não são necessários para login/navegação
             await context.RouteAsync("**/*", async route =>
             {
@@ -63,34 +202,44 @@ namespace TaxZone.Services
             });
 
             var page = await context.NewPageAsync();
+            _browserPage = page;
+
 
             // Aumente/diminua conforme o comportamento do site
             page.SetDefaultTimeout(60000);
 
             await page.GotoAsync(url, new()
             {
-                WaitUntil = WaitUntilState.DOMContentLoaded
-                //WaitUntil = WaitUntilState.NetworkIdle
+                //WaitUntil = WaitUntilState.DOMContentLoaded
+                WaitUntil = WaitUntilState.NetworkIdle
             });
 
-            await page.GetByRole(AriaRole.Textbox,new() { Name = "Username" }).FillAsync(usuario);
-
-            await page.GetByRole(AriaRole.Textbox,new() { Name = "Password" }).FillAsync(senha);
-
-            await page.GetByRole(AriaRole.Button,new() { Name = "Sign In" }).ClickAsync();
-
+            await page.GetByRole(AriaRole.Button, new() { Name = "Thomson Reuters sign-in" }).ClickAsync();
+            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).ClickAsync();
+            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).FillAsync(usuario);
+            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).PressAsync("Enter");
+            await page.GetByRole(AriaRole.Button, new() { Name = "Entrar" }).ClickAsync();
+            await page.GetByRole(AriaRole.Textbox, new() { Name = "Senha" }).ClickAsync();
+            await page.GetByRole(AriaRole.Textbox, new() { Name = "Senha" }).FillAsync(senha);
+            await page.GetByRole(AriaRole.Button, new() { Name = "Entrar" }).ClickAsync();
+            await page.GotoAsync("https://www.onesourcetax.com/platform/home",
+                new()
+                {
+                    //WaitUntil = WaitUntilState.NetworkIdle
+                    WaitUntil = WaitUntilState.DOMContentLoaded
+                });
             await page.GetByRole(AriaRole.Button, new() { Name = "Open TAX ONE" }).ClickAsync();
             await page.GetByRole(AriaRole.Gridcell, new() { Name = "-EMR" }).ClickAsync();
 
-            /*
-            await page.GotoAsync("https://www.onesourcetax.com/platform/apps/oms-11/home",
-                new()
+            await page.FrameLocator("#iframe-app-container")
+                .Locator("input[aria-label=\"Select Here\"]:visible")
+                .First
+                .WaitForAsync(new()
                 {
-                    WaitUntil = WaitUntilState.NetworkIdle
-                    //WaitUntil = WaitUntilState.DOMContentLoaded
+                    State = WaitForSelectorState.Visible,
+                    Timeout = 60000
                 });
-            
-            */
+           
             var cookies = await context.CookiesAsync();
 
             return string.Join(
@@ -1703,7 +1852,7 @@ namespace TaxZone.Services
 
                 root = await PostAsync(context.Empresa, url, json_content);
 
-                progresso?.Report(new Progresso($"Programando job {context.Empresa}", 25));
+                progresso?.Report(new Progresso($"Programando job {context.Empresa}", 45));
 
                 obj = root["MD"]!.AsArray()
                             .OfType<JsonObject>()
@@ -2094,14 +2243,14 @@ namespace TaxZone.Services
                 json_content = $$$"""
                     {"vm":"{{{context.uo_parametros}}}","menuPath":"Importação > Importação > Execução","moduleExe":"safil",
                     "parameters":{"row":1,"dwo":"col1#{{{context.DataManagerId}}}","data":{{{numJob}}}},"
-                    commands":[
+                    "commands":[
                         {"command":"UPDATE_BUNDLE_CURRENT_ROW_DELAYED","data":{"dataManagerId":"{{{context.DataManagerId}}}","bundle":[{"0":"number"},{},[[{"WM$%S":3,"WM$%CS":"1","computed":{}},{{{numJob}}}]],["col1"]],
                         "updatedColumns":[1]}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_frmwk}}}","currentRow":0,"currentControlName":"","displayedRowCount":0,"currentPage":1}},
                     {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.dd_lib_proc_numeric}}}","currentRow":1,"currentControlName":"descricao","displayedRowCount":124,"currentPage":1}}],
                     "storageID":"{{{context.StorageId}}}"}
                     """;
 
-                root = await PostAsync(context.Empresa, url, json_content);
+                await PostAsyncNoResponse(context.Empresa, url, json_content);
 
                 progresso?.Report(new Progresso($"Programando job {context.Empresa}", 90));
 

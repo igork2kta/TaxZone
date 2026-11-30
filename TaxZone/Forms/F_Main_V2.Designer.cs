@@ -57,6 +57,7 @@
             DiretorioPadraoEntradaToolStripMenuItem = new ToolStripMenuItem();
             DiretorioPadraoSaidaToolStripMenuItem = new ToolStripMenuItem();
             AbrirInterfaceAntigaToolStripMenuItem = new ToolStripMenuItem();
+            abrirTaxToolStripMenuItem = new ToolStripMenuItem();
             sobreToolStripMenuItem = new ToolStripMenuItem();
             cb_ferramentas = new ComboBox();
             bt_ferramentas = new Button();
@@ -170,8 +171,6 @@
             // ckb_fracionar_valores
             // 
             ckb_fracionar_valores.AutoSize = true;
-            ckb_fracionar_valores.Checked = true;
-            ckb_fracionar_valores.CheckState = CheckState.Checked;
             ckb_fracionar_valores.Location = new Point(396, 64);
             ckb_fracionar_valores.Name = "ckb_fracionar_valores";
             ckb_fracionar_valores.Size = new Size(115, 19);
@@ -354,7 +353,7 @@
             // 
             // menuStrip1
             // 
-            menuStrip1.Items.AddRange(new ToolStripItem[] { configuraçõesToolStripMenuItem, sobreToolStripMenuItem });
+            menuStrip1.Items.AddRange(new ToolStripItem[] { configuraçõesToolStripMenuItem, abrirTaxToolStripMenuItem, sobreToolStripMenuItem });
             menuStrip1.Location = new Point(0, 0);
             menuStrip1.Name = "menuStrip1";
             menuStrip1.Size = new Size(1084, 24);
@@ -395,6 +394,13 @@
             AbrirInterfaceAntigaToolStripMenuItem.Size = new Size(203, 22);
             AbrirInterfaceAntigaToolStripMenuItem.Text = "Abrir Interface Antiga";
             AbrirInterfaceAntigaToolStripMenuItem.Click += AbrirInterfaceAntigaToolStripMenuItem_Click;
+            // 
+            // abrirTaxToolStripMenuItem
+            // 
+            abrirTaxToolStripMenuItem.Name = "abrirTaxToolStripMenuItem";
+            abrirTaxToolStripMenuItem.Size = new Size(65, 20);
+            abrirTaxToolStripMenuItem.Text = "Abrir Tax";
+            abrirTaxToolStripMenuItem.Click += abrirTaxToolStripMenuItem_Click;
             // 
             // sobreToolStripMenuItem
             // 
@@ -835,6 +841,7 @@
         private ToolStripMenuItem DiretorioPadraoEntradaToolStripMenuItem;
         private CheckBox ckb_mostrar_na_tela;
         private ToolStripMenuItem AbrirInterfaceAntigaToolStripMenuItem;
+        private ToolStripMenuItem abrirTaxToolStripMenuItem;
         private ToolStripMenuItem sobreToolStripMenuItem;
         private Button bt_resetar_contexto;
         private Label label5;

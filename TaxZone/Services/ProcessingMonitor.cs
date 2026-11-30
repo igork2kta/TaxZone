@@ -30,7 +30,7 @@ namespace TaxZone.Services
         public string Empresa { get; set; }
         public ProcessType Processo { get; set; }
         public ValidationStatus Status { get; set; }
-        public CancellationTokenSource CancellationTokenSource { get; set; }
+        public CancellationTokenSource? CancellationTokenSource { get; set; }
         public object Parametros { get; set; }
     }
 
@@ -84,20 +84,22 @@ namespace TaxZone.Services
 
         public static async Task IniciarValidacao(ValidationItem processo)
         {
-            processo.CancellationTokenSource = new CancellationTokenSource();
-
-            processo.Status = ValidationStatus.Validando;
+            using var cancelamento = new CancellationTokenSource();
+            processo.CancellationTokenSource = cancelamento;
+            var token = cancelamento.Token;
 
             try
             {
-                while (!processo.CancellationTokenSource.Token.IsCancellationRequested && processo.Status != ValidationStatus.Concluido)
+                AtualizarStatus(processo, ValidationStatus.Validando, "Cancelar");
+
+                while (true)
                 {
-                    int pendentes = ConsultarPendentes(processo);
+                    int pendentes = await Task.Run(() => ConsultarPendentes(processo, token), token);
+                    token.ThrowIfCancellationRequested();
 
                     if (pendentes == 0)
                     {
-                        processo.BtnAcao = "Remover";
-                        processo.Status = ValidationStatus.Concluido;
+                        AtualizarStatus(processo, ValidationStatus.Concluido, "Remover");
 
                         if (Globais.jobAutomatico)
                         {
@@ -127,20 +129,40 @@ namespace TaxZone.Services
                                    ToolTipIcon.Info);
 
                         }
+
+                        return;
                     }
 
-                    await Task.Delay(
-                        TimeSpan.FromSeconds(10),
-                        processo.CancellationTokenSource.Token);
+                    await Task.Delay(TimeSpan.FromSeconds(10), token);
                 }
             }
-            catch
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                processo.Status = ValidationStatus.Erro;
+                // O cancelamento solicitado pelo usuário já removeu o item da grade.
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(processo.Empresa, $"Falha ao monitorar {processo.Processo}: {ex.Message}");
+                if (!token.IsCancellationRequested)
+                    AtualizarStatus(processo, ValidationStatus.Erro, "Remover");
+            }
+            finally
+            {
+                processo.CancellationTokenSource = null;
             }
         }
 
-        private static int ConsultarPendentes(ValidationItem processo)
+        private static void AtualizarStatus(ValidationItem processo, ValidationStatus status, string acao)
+        {
+            processo.Status = status;
+            processo.BtnAcao = acao;
+
+            int indice = Processos.IndexOf(processo);
+            if (indice >= 0)
+                Processos.ResetItem(indice);
+        }
+
+        private static int ConsultarPendentes(ValidationItem processo, CancellationToken token)
         {
             string sql;
 
@@ -169,6 +191,7 @@ namespace TaxZone.Services
                 if(Convert.ToInt32(dtfar.Rows[0][0]) > 0) return Convert.ToInt32(dtfar.Rows[0][0]);
             }
 
+            token.ThrowIfCancellationRequested();
             sql = MontarQuery(processo);
 
             var banco = Empresa.GetBancoMsa(processo.Empresa);

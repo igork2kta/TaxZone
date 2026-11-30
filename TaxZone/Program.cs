@@ -1,6 +1,7 @@
 using TaxZone.Data;
 using TaxZone.DTO;
 using TaxZone.Infrastructure;
+using TaxZone.Services;
 
 namespace TaxZone
 {
@@ -36,8 +37,8 @@ namespace TaxZone
             }
 
             Banco.CriarAviso(
-                "2.4.0 - Melhoria ferramentas",
-                "Nova versão: Nas ferramentas de ITENS, BURACO DE NOTA e DIFERENÇA CANCELADAS, agora há a opção de programar relatório automaticamente, bastando aguardar a finalização."
+                "2.5.0 - Melhoria e correções",
+                "Ajuste no login para nova interface do tax.\nDisponibilização do navegador logado no tax para utilização de funções não presentes na aplicação."
             );
 
             //Limpar pasta de arquivos temporários
@@ -53,6 +54,8 @@ namespace TaxZone
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
+            Application.ApplicationExit += (_, _) => ApiTax.DisposeBrowserSession();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => ApiTax.DisposeBrowserSession();
             if (args.Any(x => x.Equals("inspector", StringComparison.OrdinalIgnoreCase)))
             {
                 Globais.inspector = true;

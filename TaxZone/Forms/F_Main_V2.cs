@@ -122,11 +122,44 @@ namespace TaxZone
 
         private async void bt_login_Click(object sender, EventArgs e)
         {
+            bt_login.Enabled = false;
+            abrirTaxToolStripMenuItem.Enabled = false;
+            try
+            {
+                string cookie = await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax, headless: false);
+                tb_cookie.Text = cookie;
+                ckb_renew_task.Checked = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Erro no login do Tax", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                bt_login.Enabled = true;
+                abrirTaxToolStripMenuItem.Enabled = true;
+            }
+        }
 
-            string cookie = await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax);
-            tb_cookie.Text = cookie;
-
-            ckb_renew_task.Checked = true;
+        private async void abrirTaxToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            abrirTaxToolStripMenuItem.Enabled = false;
+            try
+            {
+                await ApiTax.OpenTaxBrowserAsync();
+            }
+            catch (InvalidOperationException ex)
+            {
+                MessageBox.Show(ex.Message, "Abrir Tax", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Erro ao abrir o Tax", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                abrirTaxToolStripMenuItem.Enabled = true;
+            }
         }
 
         private async void ckb_renew_task_CheckedChanged(object sender, EventArgs e)
@@ -1041,22 +1074,20 @@ namespace TaxZone
 
         private async void dgv_pendencia_processamento_CellContentClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0)
+            if (e.RowIndex < 0 || e.ColumnIndex < 0)
                 return;
 
-            if (dgv_pendencia_processamento.Columns[e.ColumnIndex].Name == "BtnAcao")
+            if (dgv_pendencia_processamento.Columns[e.ColumnIndex].Name == "BtnAcao" &&
+                dgv_pendencia_processamento.Rows[e.RowIndex].DataBoundItem is ValidationItem processo)
             {
-                var processo = (ValidationItem)dgv_pendencia_processamento.CurrentRow.DataBoundItem;
-
                 if (processo.Status == ValidationStatus.NaoIniciado)
                 {
-                    processo.BtnAcao = "Cancelar";
-                    _ = ProcessingMonitor.IniciarValidacao(processo);
+                    await ProcessingMonitor.IniciarValidacao(processo);
                 }
                 else if (processo.Status == ValidationStatus.Validando)
                 {
                     var resposta = MessageBox.Show("Deseja realmente cancelar o processo?", "Confirmação", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (resposta == DialogResult.Yes)
+                    if (resposta == DialogResult.Yes && processo.Status == ValidationStatus.Validando)
                         ProcessingMonitor.Remover(processo);
                 }
                 else if (processo.Status == ValidationStatus.Concluido || processo.Status == ValidationStatus.Erro)

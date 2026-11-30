@@ -37,7 +37,7 @@ namespace TaxZone
         public void PopulaDataGrid(List<ProcessoRelatorio> processos)
         {
             Text = "Relatórios " + taxContext.Empresa;
-            if (processos.Count <= 0) return;
+            if (processos is null || processos.Count <= 0) return;
 
             this.processos = processos;
 
