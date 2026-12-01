@@ -2243,7 +2243,7 @@ namespace TaxZone.Services
                 json_content = $$$"""
                     {"vm":"{{{context.uo_parametros}}}","menuPath":"Importação > Importação > Execução","moduleExe":"safil",
                     "parameters":{"row":1,"dwo":"col1#{{{context.DataManagerId}}}","data":{{{numJob}}}},"
-                    "commands":[
+                    commands":[
                         {"command":"UPDATE_BUNDLE_CURRENT_ROW_DELAYED","data":{"dataManagerId":"{{{context.DataManagerId}}}","bundle":[{"0":"number"},{},[[{"WM$%S":3,"WM$%CS":"1","computed":{}},{{{numJob}}}]],["col1"]],
                         "updatedColumns":[1]}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_frmwk}}}","currentRow":0,"currentControlName":"","displayedRowCount":0,"currentPage":1}},
                     {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.dd_lib_proc_numeric}}}","currentRow":1,"currentControlName":"descricao","displayedRowCount":124,"currentPage":1}}],

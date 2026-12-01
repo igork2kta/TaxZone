@@ -46,7 +46,7 @@ namespace TaxZone.Services
 
             ApiTax.ResetContext();
 
-            resultados = await ConsultarJob(empresasJobProgramado, Config.UsuarioTax);
+            resultados = await ConsultarJob(empresasJobProgramado, "Energisa.ips10");
             
             empresasComErro = await ValidarErros(resultados, true);
 

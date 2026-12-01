@@ -12,20 +12,22 @@
                                                   {5}
                                                 GROUP BY COD_ESTAB, NUM_DOCFIS
                                             )
-                                            SELECT '{1}' EMPRESA, 'NOTAS' TIPO, COUNT(*) TOTAL, COD_ESTAB
-                                            FROM notas
-                                            GROUP BY COD_ESTAB
+                                            SELECT '{1}' EMPRESA, TIPO, TOTAL, COD_ESTAB
+                                            FROM (
+                                                SELECT COD_ESTAB,
+                                                       COUNT(*) TOTAL_NOTAS,
+                                                       NULLIF(SUM(CANCELADA), 0) TOTAL_CANC
+                                                FROM notas
+                                                GROUP BY COD_ESTAB
+                                            )
+                                            UNPIVOT EXCLUDE NULLS (
+                                                TOTAL FOR TIPO IN (
+                                                    TOTAL_NOTAS AS 'NOTAS',
+                                                    TOTAL_CANC AS 'CANC'
+                                                )
+                                            )";
 
-                                            UNION ALL
-
-                                            SELECT '{1}' EMPRESA, 'CANC' TIPO, COUNT(*) TOTAL, COD_ESTAB
-                                            FROM notas
-                                            WHERE CANCELADA = 1
-                                            GROUP BY COD_ESTAB
-
-                                            union all
-
-                                            select '{1}'  EMPRESA,'ITENS', count(1) TOTAL, COD_ESTAB 
+        public const string qtdItensMsa = @" select '{1}'  EMPRESA,'ITENS' TIPO, count(1) TOTAL, COD_ESTAB
                                             from (  select COD_ESTAB,DAT_FISCAL, IND_FIS_JUR, COD_FIS_JUR, NUM_DOCFIS, NUM_ITEM
                                                     from safx43 
                                                     where   DTH_INCLUSAO is not null and
@@ -35,8 +37,7 @@
                                                             {5}
                                                     group by COD_ESTAB, DAT_FISCAL, IND_FIS_JUR, COD_FIS_JUR, NUM_DOCFIS, NUM_ITEM
                                             ) 
-                                            group by COD_ESTAB
-                                            order by 4, 2 desc";
+                                            group by COD_ESTAB";
 
         public const string qtdNotasMsa_old = @" select '{1}' EMPRESA, 'NOTAS', count(1) TOTAL , COD_ESTAB
                                             from (  SELECT  COD_ESTAB, DAT_FISCAL, IND_FIS_JUR, COD_FIS_JUR, NUM_DOCFIS

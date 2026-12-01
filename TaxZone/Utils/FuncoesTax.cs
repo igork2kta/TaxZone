@@ -529,6 +529,31 @@ namespace TaxZone.Utils
             return retorno;
         }
 
+        private static async Task<DataTable> ConsultarQuantidadeMsaAsync(
+            BancoDTO banco, string empresa, DateTime periodoIni, DateTime periodoFin, string filtroIncluidasHoje = "")
+        {
+            string user = Config.DatabaseUserMsa;
+            string password = Config.DatabasePasswordMsa;
+            object[] parametros =
+            [
+                Empresa.GetCodEmpresa(empresa), empresa, string.Join(",", Empresa.GetEstabelecimentos(empresa)),
+                periodoIni.ToString("yyyyMMdd"), periodoFin.ToString("yyyyMMdd"), filtroIncluidasHoje
+            ];
+            string queryNotas = string.Format(Queries.qtdNotasMsa, parametros);
+            string queryItens = string.Format(Queries.qtdItensMsa, parametros);
+
+            var notasTask = Task.Run(() =>
+                DataAccess.ExecuteQuery(user, password, banco.database, banco.owner, queryNotas, avisarSemLinhas: false));
+            var itensTask = Task.Run(() =>
+                DataAccess.ExecuteQuery(user, password, banco.database, banco.owner, queryItens, avisarSemLinhas: false));
+
+            DataTable[] resultados = await Task.WhenAll(notasTask, itensTask);
+            DataTable resultado = resultados[0];
+            resultado.Merge(resultados[1]);
+            resultado.DefaultView.Sort = "COD_ESTAB ASC, TIPO DESC";
+            return resultado.DefaultView.ToTable();
+        }
+
         public static async Task GetQuantidadeNotas(DateTime periodoIni, DateTime periodoFin, string empresa, bool mostrarNaTela, 
             bool arquivoTemporario, bool popularTabela, string local, bool incluidasHoje, bool mesAberto)
         {
@@ -551,33 +576,26 @@ namespace TaxZone.Utils
                 {
                     BancoDTO banco = null;
                     string query = "", user = "", password = "";
-
-                    if (taskCount > 1)
-                        empresa = Empresa.ListaEmpresas[i].ToString();
+                    string filtroIncluidasHoje = "";
+                    string empresaConsulta = taskCount > 1 ? Empresa.ListaEmpresas[i].ToString() : empresa;
 
                     if (local == "MSA")
                     {
-                        banco = Empresa.GetBancoMsa(empresa);
-                        user = Config.DatabaseUserMsa;
-                        password = Config.DatabasePasswordMsa;
+                        banco = Empresa.GetBancoMsa(empresaConsulta);
 
-                        string filtroIncluidasHoje = "";
                         if (!incluidasHoje)
                         {
                             filtroIncluidasHoje = $"AND DTH_INCLUSAO < to_date('{DateTime.Now.ToString("dd/MM/yyyy")}', 'DD/MM/YYYY')";
                         }
-                        string estabelecimentos = string.Join(",", Empresa.GetEstabelecimentos(empresa));
-                        query = string.Format(Queries.qtdNotasMsa, Empresa.GetCodEmpresa(empresa), empresa, estabelecimentos, periodoIni.ToString("yyyyMMdd"), periodoFin.ToString("yyyyMMdd"), filtroIncluidasHoje);
-
                     }
                     else if (local == "SIFAR")
                     {
-                        banco = Empresa.GetBancoFar(empresa);
+                        banco = Empresa.GetBancoFar(empresaConsulta);
 
                         if (mesAberto)
-                            query = string.Format(Queries.qtdNotasFarMesAberto, periodoIni.ToString("dd/MM/yyyy"), periodoFin.ToString("dd/MM/yyyy"), empresa);
+                            query = string.Format(Queries.qtdNotasFarMesAberto, periodoIni.ToString("dd/MM/yyyy"), periodoFin.ToString("dd/MM/yyyy"), empresaConsulta);
                         else
-                            query = string.Format(Queries.qtdNotasFarMesFechado, periodoIni.Month.ToString("00"), periodoFin.Year, empresa);
+                            query = string.Format(Queries.qtdNotasFarMesFechado, periodoIni.Month.ToString("00"), periodoFin.Year, empresaConsulta);
 
 
 
@@ -591,14 +609,11 @@ namespace TaxZone.Utils
                     string serviceName = banco.database;
                     string session = banco.owner;
 
-                    tasks.Add(Task.Run(() =>
+                    tasks.Add(Task.Run(async () =>
                     {
-                        DataTable resultado = DataAccess.ExecuteQuery(
-                            user,
-                            password,
-                            serviceName,
-                            session,
-                            query);
+                        DataTable resultado = local == "MSA"
+                            ? await ConsultarQuantidadeMsaAsync(banco, empresaConsulta, periodoIni, periodoFin, filtroIncluidasHoje)
+                            : DataAccess.ExecuteQuery(user, password, serviceName, session, query);
 
                         int concluidas = Interlocked.Increment(ref tarefasConcluidas);
                         int progresso = concluidas * 100 / taskCount;
@@ -683,12 +698,6 @@ namespace TaxZone.Utils
                     if (local == "MSA")
                     {
                         banco = Empresa.GetBancoMsa(empresa);
-                        user = Config.DatabaseUserMsa;
-                        password = Config.DatabasePasswordMsa;
-
-                        string estabelecimentos = string.Join(",", Empresa.GetEstabelecimentos(empresa));
-                        query = string.Format(Queries.qtdNotasMsa, Empresa.GetCodEmpresa(empresa), empresa, estabelecimentos, periodoIni.ToString("yyyyMMdd"), periodoFin.ToString("yyyyMMdd"), "");
-
                     }
                     else if (local == "SIFAR")
                     {
@@ -708,14 +717,11 @@ namespace TaxZone.Utils
                     string serviceName = banco.database;
                     string session = banco.owner;
 
-                    tasks.Add(Task.Run(() =>
+                    tasks.Add(Task.Run(async () =>
                     {
-                        DataTable resultado = DataAccess.ExecuteQuery(
-                            user,
-                            password,
-                            serviceName,
-                            session,
-                            query);
+                        DataTable resultado = local == "MSA"
+                            ? await ConsultarQuantidadeMsaAsync(banco, empresa, periodoIni, periodoFin)
+                            : DataAccess.ExecuteQuery(user, password, serviceName, session, query);
 
                         int concluidas = Interlocked.Increment(ref tarefasConcluidas);
                         int porcentagem = concluidas * 100 / taskCount;
