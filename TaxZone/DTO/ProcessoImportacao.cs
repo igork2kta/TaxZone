@@ -9,7 +9,7 @@ namespace TaxZone.DTO
     public class ProcessoImportacao
     {
         public int NumProcesso { get; set; }
-        public string CodEmpresa { get; set; }
+        //public string CodEmpresa { get; set; }
         public string CodEstab { get; set; }
         //public string IndProcesso { get; set; }
         public string Descricao { get; set; }

@@ -725,9 +725,7 @@ namespace TaxZone
                 {
                     TaxContext context = GetContext(empresa);
 
-                    var response = await ApiTax.VerificaUltimoRelatorioConcluido(
-                        empresa,
-                        context);
+                    var response = await ApiTax.VerificaUltimoRelatorioConcluido(context);
 
                     finalizado = response.Completed;
 

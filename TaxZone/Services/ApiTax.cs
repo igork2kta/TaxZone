@@ -1,6 +1,7 @@
 ﻿using Microsoft.Playwright;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using TaxZone.DTO;
 using TaxZone.Infrastructure;
@@ -19,6 +20,7 @@ namespace TaxZone.Services
         private static IPage? _browserPage;
         private static bool _browserHeadless;
         private static string? _browserUrl;
+        private static Cookie[]? _fastLoginCookies;
 
 
         public static TaxContext GetContext(string empresa)
@@ -47,7 +49,7 @@ namespace TaxZone.Services
                 {
                     await CreateBrowserSessionAsync(headless);
                     string cookie = await LoginAsync(_browserContext!, usuario, senha);
-                    _browserUrl = _browserPage!.Url;
+                    _browserUrl = "https://www.onesourcetax.com/platform/home";
                     await _browserContext!.UnrouteAsync("**/*");
                     if (!headless)
                         await TaxBrowserWindow.SetVisibleAsync(_browser!, false);
@@ -65,11 +67,60 @@ namespace TaxZone.Services
             }
         }
 
+        public static async Task<string> GetCookieRapido(string usuario, string senha)
+        {
+            await _browserLock.WaitAsync();
+            try
+            {
+                var session = await TaxFastLogin.LoginAsync(usuario, senha);
+                var browserCookies = session.GetAllCookies().Cast<System.Net.Cookie>()
+                    .Select(cookie => new Cookie
+                    {
+                        Name = cookie.Name,
+                        Value = cookie.Value,
+                        Domain = cookie.Domain,
+                        Path = cookie.Path,
+                        Secure = cookie.Secure,
+                        HttpOnly = cookie.HttpOnly,
+                        Expires = cookie.Expires == DateTime.MinValue
+                            ? -1
+                            : (float)new DateTimeOffset(cookie.Expires.ToUniversalTime()).ToUnixTimeSeconds()
+                    }).ToArray();
+
+                await CloseBrowserSessionAsync();
+                _fastLoginCookies = browserCookies;
+                return session.GetCookieHeader(new Uri("https://www.onesourcetax.com/amer1/oms-taxone-11/ws/"));
+            }
+            finally
+            {
+                _browserLock.Release();
+            }
+        }
+
         public static async Task OpenTaxBrowserAsync()
         {
             await _browserLock.WaitAsync();
             try
             {
+                if (_fastLoginCookies != null && (_browser?.IsConnected != true || _browserContext == null))
+                {
+                    var cookies = _fastLoginCookies;
+                    await CloseBrowserSessionAsync();
+                    try
+                    {
+                        await CreateBrowserSessionAsync(false);
+                        await _browserContext!.AddCookiesAsync(cookies);
+                        _browserUrl = "https://www.onesourcetax.com/platform/home";
+                        _fastLoginCookies = cookies;
+                    }
+                    catch
+                    {
+                        await CloseBrowserSessionAsync();
+                        _fastLoginCookies = cookies;
+                        throw;
+                    }
+                }
+
                 if (_browser?.IsConnected != true || _browserContext == null || _browserUrl == null)
                     throw new InvalidOperationException("Faça login pelo botão Login antes de abrir o Tax. Se o navegador foi fechado, faça login novamente.");
 
@@ -99,6 +150,7 @@ namespace TaxZone.Services
                 });
                 await TaxBrowserWindow.SetVisibleAsync(_browser!, true);
                 await _browserPage.BringToFrontAsync();
+                _fastLoginCookies = null;
             }
             finally
             {
@@ -178,6 +230,7 @@ namespace TaxZone.Services
             _browserPage = null;
             _browserUrl = null;
             _browserHeadless = false;
+            _fastLoginCookies = null;
         }
 
         private static async Task<string> LoginAsync(IBrowserContext context, string usuario, string senha)
@@ -277,6 +330,11 @@ namespace TaxZone.Services
         public static void AddHeaders(HttpRequestMessage request, string empresa)
         {
             request.Headers.Add("Cookie", Config.Cookie);
+            AddTaxHeaders(request, empresa);
+        }
+
+        internal static void AddTaxHeaders(HttpRequestMessage request, string empresa)
+        {
             request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
             request.Headers.Add("Accept", "application/json, text/plain, */*");
             request.Headers.Add("x-taxautomation-tenant", Empresa.GetUsuarioTaxAutomation(empresa));
@@ -320,6 +378,23 @@ namespace TaxZone.Services
             var response = await _client.SendAsync(request);
 
             response.EnsureSuccessStatusCode();
+        }
+
+        private static JsonArray CreateMultiOperationArgument(string url, string payload, string? viewId)
+        {
+            int endpointStart = url.IndexOf("/ws/", StringComparison.Ordinal);
+            if (endpointStart < 0)
+                throw new ArgumentException("A URL não contém o caminho /ws/.", nameof(url));
+
+            var request = JsonNode.Parse(payload) as JsonObject
+                ?? throw new JsonException("O payload da operação não é um objeto JSON.");
+            request.Remove("storageID");
+
+            return new JsonArray(
+                JsonValue.Create(url[(endpointStart + 4)..]),
+                JsonValue.Create(request.ToJsonString()),
+                JsonValue.Create(viewId),
+                JsonValue.Create("safil"));
         }
 
         public static async Task BaixarArquivoAsync(string empresa, string url, string caminhoArquivo)
@@ -456,6 +531,8 @@ namespace TaxZone.Services
         #region COMUM
         public static async Task ObterStorageId(TaxContext context)
         {
+            context.TelaAtual = null;
+
             try
             {
                 string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/configuration/storageID";
@@ -479,6 +556,7 @@ namespace TaxZone.Services
 
         public static async Task SelecionaEmpresaEModulo(TaxContext context, string modulo)
         {
+            context.TelaAtual = null;
             try
             {
                 //Modulos: "PROCESSOS CUSTOMIZADOS", "JOB SERVIDOR"
@@ -530,6 +608,11 @@ namespace TaxZone.Services
         #region PROCESSOS CUSTOMIZADOS
         public static async Task AbrirTelaProcessosCustomizados(TaxContext context)
         {
+            context.TelaAtual = null;
+            context.AbaProcessosAtual = null;
+            context.IdGridProcessos = null;
+            context.IdBotaoListarProcessos = null;
+
             try
             {
                 //Abrir tela de processos customizados
@@ -612,6 +695,11 @@ namespace TaxZone.Services
                 context.d_lib_proc_processos = root["MD"]?[35]?[0]?.GetValue<string>();
 
                 context.d_lib_proc_lista_arquivos = root["MD"]?[56]?[0]?.GetValue<string>();
+
+                context.IdBotaoListarProcessos = root["MD"]?.AsArray()
+                    .OfType<JsonObject>()
+                    .Select(o => o["UniqueID"]?.GetValue<string>())
+                    .FirstOrDefault(id => id?.StartsWith("pb_listar#", StringComparison.Ordinal) == true);
                 /*
                 context.ProcessosId = root["MD"]?
                         .AsArray()
@@ -642,6 +730,8 @@ namespace TaxZone.Services
                 if (string.IsNullOrEmpty(context.NewViews2))
                     throw new Exception("Erro ao obter NewViews2 'w_processos_customizadoscb_executarclicked'");
  
+                context.TelaAtual = TelaTax.ProcessosCustomizados;
+                context.AbaProcessosAtual = AbaProcessosCustomizados.Parametros;
                
                 return;
 
@@ -651,6 +741,83 @@ namespace TaxZone.Services
                 throw;
             }
             
+        }
+
+        private static async Task PrepararAbaProcessosCustomizados(TaxContext context, AbaProcessosCustomizados aba)
+        {
+            if (string.IsNullOrEmpty(context.StorageId) || context.Modulo != "PROCESSOS CUSTOMIZADOS")
+                throw new InvalidOperationException("O módulo de processos customizados não está preparado.");
+
+            bool reutilizarTela = context.TelaAtual == TelaTax.ProcessosCustomizados
+                && !string.IsNullOrEmpty(context.NewViews2)
+                && !string.IsNullOrEmpty(context.DataManagerId)
+                && !string.IsNullOrEmpty(context.ControlNumber)
+                && !string.IsNullOrEmpty(context.Id)
+                && !string.IsNullOrEmpty(context.d_lib_proc_processos)
+                && !string.IsNullOrEmpty(context.d_lib_proc_lista_arquivos)
+                && !string.IsNullOrEmpty(context.IdBotaoListarProcessos)
+                && context.AbaProcessosAtual.HasValue
+                && (context.AbaProcessosAtual != AbaProcessosCustomizados.Processos || !string.IsNullOrEmpty(context.IdGridProcessos));
+
+            if (!reutilizarTela)
+                await AbrirTelaProcessosCustomizados(context);
+
+            if (context.AbaProcessosAtual == aba)
+                return;
+
+            int abaAnterior = (int)context.AbaProcessosAtual!.Value;
+            int novaAba = (int)aba;
+            context.AbaProcessosAtual = null;
+
+            string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safcp2/w_lib_proc_customizado_taxbr/safobfww_lib_proctab_frameworkselectionchanged";
+            string json_content = $$$"""
+                {"vm":"{{{context.NewViews2}}}","menuPath":"Processos Customizados > Execução dos Processos Customizados","moduleExe":"safcp","parameters":{"oldindex":{{{abaAnterior}}},"newindex":{{{novaAba}}}},
+                "dirty":{"tab_framework#{{{context.NewViews2}}}":{"selectedTabIndex":{{{novaAba}}}}},
+                "commands":[{"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_processos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
+                {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}}],
+                "storageID":"{{{context.StorageId}}}"}
+                """;
+
+            JsonNode root = await PostAsync(context.Empresa, url, json_content);
+            if (aba == AbaProcessosCustomizados.Processos)
+            {
+                string? id = root["MD"]?.AsArray()
+                    .FirstOrDefault(x => x?["UniqueID"]?.GetValue<string>()?.StartsWith("pb_abrir#") == true)?
+                    ["UniqueID"]?.GetValue<string>()?.Split('#').LastOrDefault();
+
+                id ??= context.IdGridProcessos;
+                if (string.IsNullOrEmpty(id))
+                    throw new InvalidOperationException("A resposta ao abrir a aba de processos não contém o ID do grid.");
+
+                context.IdGridProcessos = id;
+            }
+
+            context.AbaProcessosAtual = aba;
+        }
+
+        private static async Task AtualizarListaProcessos(TaxContext context)
+        {
+            if (string.IsNullOrEmpty(context.IdBotaoListarProcessos))
+                throw new InvalidOperationException("Não foi possível obter o identificador do botão de listar processos.");
+
+            string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safcp2/w_lib_proc_customizado_taxbr/safobfww_lib_proctab_frameworktabpage_processosdw_processos_headerbuttonclicked";
+            string json_content = $$$"""
+                {"vm":"{{{context.NewViews2}}}","menuPath":"Processos Customizados > Execução dos Processos Customizados","moduleExe":"safcp",
+                "parameters":{"row":1,"dwo":"{{{context.IdBotaoListarProcessos}}}"},
+                "commands":[{"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},
+                {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_processos}}}","currentRow":1,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
+                {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}}],
+                "storageID":"{{{context.StorageId}}}"}
+                """;
+
+            JsonNode root = await PostAsync(context.Empresa, url, json_content);
+            bool gridAtualizado = root["MD"] is JsonArray metadata
+                && metadata.OfType<JsonObject>().Any(o =>
+                    o["UniqueID"]?.GetValue<string>() == context.IdGridProcessos
+                    && o["dirty"]?.GetValue<bool>() == true);
+
+            if (!gridAtualizado)
+                throw new InvalidOperationException("A resposta do Tax One não confirmou a atualização do grid de processos.");
         }
 
         public static async Task<TaxApiResponse> ProgramarRelatorio(TaxContext context, ParametrosProcessosCustomizados parametros, IProgress<Progresso>? progresso = null)
@@ -678,35 +845,18 @@ namespace TaxZone.Services
 
                 progresso?.Report(new Progresso($"Programando relatório para {context.Empresa}", 30));
 
-                await AbrirTelaProcessosCustomizados(context);
+                await PrepararAbaProcessosCustomizados(context, AbaProcessosCustomizados.Parametros);
 
 
                 progresso?.Report(new Progresso($"Programando relatório para {context.Empresa}", 45));
 
                 //ConfigurarParâmetros
-                await ParametrosRelatorio(context, 3, parametros.Empresa,3, parametros);
-                await ParametrosRelatorio(context, 4, parametros.Estabelecimento,4, parametros);
-                await ParametrosRelatorio(context, 5, parametros.DataInicio,5, parametros);
-                await ParametrosRelatorio(context, 6, parametros.DataFim,6, parametros);
+                //Atualiza também os valores "N" para limpar seleções de uma programação anterior.
+                var ordensAtualizadas = new List<int> { 3, 4, 5, 6, 7, 9, 12, 13, 14, 16, 17, 19 };
 
                 progresso?.Report(new Progresso($"Programando relatório para {context.Empresa}", 65));
 
-                if (parametros.BuracoNota == "S")
-                    await ParametrosRelatorio(context, 9, parametros.BuracoNota, 7, parametros);
-                if (parametros.DiferencaCapaItem == "S")
-                    await ParametrosRelatorio(context, 11, parametros.DiferencaCapaItem, 9, parametros);
-                if (parametros.IcmsResumido == "S")
-                    await ParametrosRelatorio(context,  14, parametros.IcmsResumido, 12, parametros);
-                if (parametros.NotasSemItem == "S")
-                    await ParametrosRelatorio(context, 15, parametros.NotasSemItem, 13, parametros);
-                if (parametros.QuantidadeItens == "S")
-                    await ParametrosRelatorio(context, 16, parametros.QuantidadeItens, 14, parametros);
-                if (parametros.QuantidadeNotas == "S")
-                    await ParametrosRelatorio(context, 18, parametros.QuantidadeNotas, 16, parametros);
-                if (parametros.QuantidadeCanceladas == "S")
-                    await ParametrosRelatorio(context, 19, parametros.QuantidadeCanceladas, 17, parametros);
-                if (parametros.ExtracaoCanceladas == "S")
-                    await ParametrosRelatorio(context, 21, parametros.ExtracaoCanceladas, 19, parametros);
+                await ParametrosRelatorio(context, ordensAtualizadas, parametros);
 
                 progresso?.Report(new Progresso($"Programando relatório para {context.Empresa}", 80));
 
@@ -728,11 +878,13 @@ namespace TaxZone.Services
 
                 if(string.IsNullOrEmpty(retorno))
                     return new TaxApiResponse(false, "Falha ao programar job", context.Empresa);
-                else
-                   return new TaxApiResponse(true, $"{retorno}", context.Empresa);
+
+                return new TaxApiResponse(true, retorno, context.Empresa);
             }
             catch (Exception ex)
             {
+                context.TelaAtual = null;
+                context.AbaProcessosAtual = null;
                 progresso?.Report(new Progresso($"Falha {context.Empresa}", 100));
                 return new TaxApiResponse(false, $"Falha ao executar HTTP POST: {ex.Message}", context.Empresa);
 
@@ -768,35 +920,16 @@ namespace TaxZone.Services
 
                 progresso?.Report(new Progresso($"50%", 50));
 
-                await AbrirTelaProcessosCustomizados(context);
+                await PrepararAbaProcessosCustomizados(context, AbaProcessosCustomizados.Processos);
 
                 progresso?.Report(new Progresso($"65%", 65));
 
-                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safcp2/w_lib_proc_customizado_taxbr/safobfww_lib_proctab_frameworkselectionchanged";
-
-                json_content = $$$"""
-                        {"vm":"{{{context.NewViews2}}}","menuPath":"Processos Customizados > Execução dos Processos Customizados","moduleExe":"safcp","parameters":{"oldindex":1,"newindex":2},
-                        "dirty":{"tab_framework#{{{context.NewViews2}}}":{"selectedTabIndex":2}},
-                        "commands":[{"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_processos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                        {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}}],
-                        "storageID":"{{{context.StorageId}}}"}
-                        """;
-
-                root = await PostAsync(context.Empresa, url, json_content);
-
-                string? id = root["MD"]?
-                        .AsArray()
-                        .FirstOrDefault(x => x?["UniqueID"]?
-                            .GetValue<string>()?
-                            .StartsWith("pb_abrir#") == true)?["UniqueID"]?
-                        .GetValue<string>()?
-                        .Split('#')
-                        .LastOrDefault();
+                await AtualizarListaProcessos(context);
 
                 progresso?.Report(new Progresso($"80%", 80));
 
                 //obter relatorios
-                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/dataManagerController/getDataBundlePage?count=5&dataManagerId={id}&start=1";
+                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/dataManagerController/getDataBundlePage?count=5&dataManagerId={context.IdGridProcessos}&start=1";
 
                 json_content = $$$"""
                     {"storageID":"{{{context.StorageId}}}"}
@@ -821,7 +954,7 @@ namespace TaxZone.Services
                         FimProcessamento = item[5]!.GetValue<string>(),
                         Usuario = item[8]!.GetValue<string>(),
                         Status = item[9]!.GetValue<string>().ToUpper(),
-                        Detalhes = item[10]?.GetValue<string>()
+                        Detalhes = item[10]?.GetValue<string>(),
                     });
                 }
 
@@ -832,18 +965,19 @@ namespace TaxZone.Services
             }
             catch (Exception ex)
             {
+                context.TelaAtual = null;
+                context.AbaProcessosAtual = null;
                 progresso?.Report(new Progresso($"100%", 100));
                 return new TaxApiResponse(false, $"Falha ao executar HTTP POST: {ex.Message}", context.Empresa);
             }
         }
 
-        public static async Task<TaxApiResponse> VerificaUltimoRelatorioConcluido(string empresa, TaxContext context)
+        public static async Task<TaxApiResponse> VerificaUltimoRelatorioConcluido(TaxContext context)
         {
 
             string url, json_content;
             string modulo = "PROCESSOS CUSTOMIZADOS";
             JsonNode? root;
-            context.Empresa = empresa;
 
             try
             {
@@ -861,48 +995,47 @@ namespace TaxZone.Services
                 }
 
 
-                await AbrirTelaProcessosCustomizados(context);
+                await PrepararAbaProcessosCustomizados(context, AbaProcessosCustomizados.Processos);
 
-                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safcp2/w_lib_proc_customizado_taxbr/safobfww_lib_proctab_frameworkselectionchanged";
-
-                json_content = $$$"""
-                        {"vm":"{{{context.NewViews2}}}","menuPath":"Processos Customizados > Execução dos Processos Customizados","moduleExe":"safcp","parameters":{"oldindex":1,"newindex":2},
-                        "dirty":{"tab_framework#{{{context.NewViews2}}}":{"selectedTabIndex":2}},
-                        "commands":[{"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_processos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                        {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}}],
-                        "storageID":"{{{context.StorageId}}}"}
-                        """;
-
-                root = await PostAsync(empresa, url, json_content);
-
-                string? id = root["MD"]?
-                        .AsArray()
-                        .FirstOrDefault(x => x?["UniqueID"]?
-                            .GetValue<string>()?
-                            .StartsWith("pb_abrir#") == true)?["UniqueID"]?
-                        .GetValue<string>()?
-                        .Split('#')
-                        .LastOrDefault();
+                await AtualizarListaProcessos(context);
 
                 //obter relatorios
-                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/dataManagerController/getDataBundlePage?count=5&dataManagerId={id}&start=1";
+                url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/dataManagerController/getDataBundlePage?count=1&dataManagerId={context.IdGridProcessos}&start=1";
 
                 json_content = $$$"""
                     {"storageID":"{{{context.StorageId}}}"}
                     """;
 
-                root = await PostAsync(empresa, url, json_content);
+                root = await PostAsync(context.Empresa, url, json_content);
 
                 JsonArray registros = root[3]!.AsArray();
 
-                if (registros[1]![9]!.GetValue<string>().Equals("ENCERRADO",StringComparison.OrdinalIgnoreCase))
-                    return new TaxApiResponse(true, $"Sucesso", context.Empresa) { Completed = true };
+                if (registros[0]![9]!.GetValue<string>().Equals("ENCERRADO", StringComparison.OrdinalIgnoreCase))
+                {
+                    var retorno = new TaxApiResponse(true, $"Sucesso", context.Empresa) { Completed = true };
+
+                    retorno.ProcessosRelatorio = new();
+
+                    retorno.ProcessosRelatorio.Add(new ProcessoRelatorio
+                    {
+                        NumProcesso = registros[0]![3]!.GetValue<int>(),
+                        InicioProcessamento = registros[0]![4]!.GetValue<string>(),
+                        FimProcessamento = registros[0]![5]!.GetValue<string>(),
+                        Usuario = registros[0]![8]!.GetValue<string>(),
+                        Status = registros[0]![9]!.GetValue<string>().ToUpper(),
+                        Detalhes = registros[0]![10]?.GetValue<string>(),
+                    });
+
+                    return retorno;
+                }
                 else
                     return new TaxApiResponse(true, $"Sucesso", context.Empresa) { Completed = false};
 
             }
             catch (Exception ex)
             {
+                context.TelaAtual = null;
+                context.AbaProcessosAtual = null;
                 return new TaxApiResponse(false, $"Falha ao executar HTTP POST: {ex.Message}", context.Empresa);
             }
         }
@@ -912,6 +1045,8 @@ namespace TaxZone.Services
             
             if (string.IsNullOrEmpty(Config.Cookie))
                 throw new ArgumentException("Cookie não encontrado!");
+
+            await PrepararAbaProcessosCustomizados(context, AbaProcessosCustomizados.Processos);
 
             //safobfww_lib_proctab_frameworktabpage_processosdw_processosbuttonclicked
             string url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safcp2/w_lib_proc_customizado_taxbr/safobfww_lib_proctab_frameworktabpage_processosdw_processosbuttonclicked";
@@ -925,7 +1060,9 @@ namespace TaxZone.Services
             """;
                 
 
+            context.AbaProcessosAtual = null;
             var root = await PostAsync(context.Empresa, url, json_content);
+            context.AbaProcessosAtual = AbaProcessosCustomizados.Processos;
 
             var md = root["MD"]!.AsArray();
 
@@ -1028,7 +1165,9 @@ namespace TaxZone.Services
                     "storageID": "{{{context.StorageId}}}"}
                 """;
 
+                context.AbaProcessosAtual = null;
                 await PostAsyncNoResponse(context.Empresa, url, json_content);
+                context.AbaProcessosAtual = AbaProcessosCustomizados.Arquivos;
                                 
                 url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/ResumeOperation/PerformMultiOperation";
 
@@ -1201,11 +1340,12 @@ namespace TaxZone.Services
             return true;
         }
 
-        //Chama o parametrosclicked e itemchanged para todos os outros parâmetros
-        public static async Task ParametrosRelatorio(TaxContext context, int coluna, string valor, int ordem, ParametrosProcessosCustomizados parametros)
+        //Atualiza os parâmetros do relatório em um único bundle
+        public static async Task ParametrosRelatorio(TaxContext context, IReadOnlyCollection<int> ordensAtualizadas, ParametrosProcessosCustomizados parametros)
         {
             //safobfwuo_lib_proc_parametrosdw_parametrositemchanged
             var url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safobfw/uo_lib_proc_parametros/safobfwuo_lib_proc_parametrosdw_parametrosclicked";
+            string ordensJson = JsonSerializer.Serialize(ordensAtualizadas);
 
             var json_content = $$$"""
                                 {
@@ -1321,9 +1461,7 @@ namespace TaxZone.Services
                             "col21"
                           ]
                         ],
-                        "updatedColumns": [
-                          {{{ordem}}}
-                        ]
+                        "updatedColumns": {{{ordensJson}}}
                       }
                     }
                   ],
@@ -1333,54 +1471,6 @@ namespace TaxZone.Services
 
              await PostAsync(context.Empresa, url, json_content);
 
-            /*
-            //safobfwuo_lib_proc_parametrosdw_parametrositemchanged
-             url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safobfw/uo_lib_proc_parametros/safobfwuo_lib_proc_parametrosdw_parametrositemchanged";
-
-             json_content = $$$"""
-                                {
-                  "vm": "{{{context.ControlNumber}}}",
-                  "menuPath": "Processos Customizados > Execução dos Processos Customizados",
-                  "moduleExe": "safcp",
-                  "parameters": {
-                    "row": 1,
-                      "dwo":"col{{{coluna}}}#{{{context.DataManagerId}}}",
-                      "data":"{{{valor}}}"
-                  },
-                  "commands": [
-                    {
-                      "command": "UPDATE_CURRENT_KEY",
-                      "data": {
-                        "key": "none"
-                      }
-                    },
-                    {
-                      "command": "UPDATE_DM_ROW_AND_COL",
-                      "data": {
-                        "dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}",
-                        "currentRow": 0,
-                        "currentControlName": "",
-                        "displayedRowCount": 10,
-                        "currentPage": 1
-                      }
-                    },
-                    {
-                      "command": "UPDATE_DM_ROW_AND_COL",
-                      "data": {
-                        "dataManagerId": "{{{context.d_lib_proc_processos}}}",
-                        "currentRow": 0,
-                        "currentControlName": "",
-                        "displayedRowCount": 10,
-                        "currentPage": 1
-                      }
-                    }
-                  ],
-                  "storageID": "{{{context.StorageId}}}"
-                }
-                """;
-
-            await PostAsync(context.Empresa, url, json_content);
-            */
         }
 
         #endregion
@@ -1388,6 +1478,8 @@ namespace TaxZone.Services
 
         public static async Task PrepararAmbienteJobImportacao(TaxContext context)
         {
+            context.TelaAtual = null;
+
             string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/ResumeOperation/prepareStartupApp";
 
             string json_content = $$$"""
@@ -1433,68 +1525,67 @@ namespace TaxZone.Services
 
                 progresso?.Report(new Progresso($"50%", 50));
 
-                //Abrir tela Controles>Relatórios>Importação
-                string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm2/m_mdi_safil/m_importacaonovaclicked";
+                bool reutilizarTela = context.TelaAtual == TelaTax.RelatorioImportacao
+                    && context.Modulo == modulo
+                    && !string.IsNullOrEmpty(context.StorageId)
+                    && !string.IsNullOrEmpty(context.NewViews)
+                    && !string.IsNullOrEmpty(context.DataManagerId)
+                    && !string.IsNullOrEmpty(context.d_consulta_rel_proc_imp_grid);
 
-                string json_content = $$$"""
-                        {"vm": "a","menuPath": "Controles > Relatórios > Relatório por Processo > Importação","moduleExe": "safil","commands": [{"command": "UPDATE_CURRENT_KEY","data": {"key": "none"}}],
-                        "storageID": "{{{context.StorageId}}}"}
-                    """;
+                JsonNode root;
+                string url;
+                string json_content;
 
-                var root = await PostAsync(context.Empresa, url, json_content);
+                if (!reutilizarTela)
+                {
+                    //Abrir tela Controles>Relatórios>Importação
+                    url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm2/m_mdi_safil/m_importacaonovaclicked";
+
+                    json_content = $$$"""
+                            {"vm": "a","menuPath": "Controles > Relatórios > Relatório por Processo > Importação","moduleExe": "safil","commands": [{"command": "UPDATE_CURRENT_KEY","data": {"key": "none"}}],
+                            "storageID": "{{{context.StorageId}}}"}
+                        """;
+
+                    root = await PostAsync(context.Empresa, url, json_content);
+
+                    context.NewViews = root["VD"]?["NewViews"]?[0]?.GetValue<string>();
+                    context.DataManagerId = root["VD"]?["Commands"]?[0]?["parameters"]?["dataManagerId"]?.GetValue<string>();
+
+                    JsonObject? obj = root["MD"]?.AsArray()
+                        .OfType<JsonObject>()
+                        .FirstOrDefault(o =>
+                            o["name"]?.ToString() == "safil/safilcm3/d_consulta_rel_proc_imp_grid/d_consulta_rel_proc_imp_grid");
+
+                    context.d_consulta_rel_proc_imp_grid = obj?["UniqueID"]?.GetValue<string>();
+
+                    if (string.IsNullOrEmpty(context.NewViews))
+                        throw new InvalidOperationException("A resposta ao abrir a tela não contém NewViews.");
+
+                    if (string.IsNullOrEmpty(context.DataManagerId))
+                        throw new InvalidOperationException("A resposta ao abrir a tela não contém o dataManagerId dos filtros.");
+
+                    if (string.IsNullOrEmpty(context.d_consulta_rel_proc_imp_grid))
+                        throw new InvalidOperationException("A resposta ao abrir a tela não contém o ID do grid de processos.");
+                }
 
                 progresso?.Report(new Progresso($"60%", 60));
 
-                context.NewViews = root["VD"]?["NewViews"]?[0]?.GetValue<string>();
-                context.DataManagerId = root["VD"]?["Commands"]?[0]?["parameters"]?["dataManagerId"]?.GetValue<string>();
+                var colunasAtualizadas = new List<int> { 2, 3 };
 
-                JsonObject obj = root["MD"]!.AsArray()
-                .OfType<JsonObject>()
-                .FirstOrDefault(o =>
-                    o["name"]?.ToString() == "safil/safilcm3/d_consulta_rel_proc_imp_grid/d_consulta_rel_proc_imp_grid")
-                    ;
-
-                context.d_consulta_rel_proc_imp_grid = obj?["UniqueID"]?.GetValue<string>();
-
-                
-                
                 if (!string.IsNullOrEmpty(parametros.Usuario))
-                    parametros.Usuario = $"\"{parametros.Usuario}\"";
-                else 
-                    parametros.Usuario = "null";
-
+                    colunasAtualizadas.Add(6);
 
                 if (!string.IsNullOrEmpty(parametros.Estabelecimento))
-                    parametros.Estabelecimento = $"\"{parametros.Estabelecimento}\"";
-                else
-                    parametros.Estabelecimento = "null";
+                    colunasAtualizadas.Add(8);
 
                 if (!string.IsNullOrEmpty(parametros.Descricao))
-                    parametros.Descricao = $"\"{parametros.Descricao}\"";
-                else
-                    parametros.Descricao = "null";
-                
-                
+                    colunasAtualizadas.Add(9);
 
-                await ParametroLogProcessoImportacao(context, "dat_inicio", parametros.DataInicio.ToString("dd-MM-yyyy"), 2, parametros);
-                await ParametroLogProcessoImportacao(context, "dat_fim", parametros.DataFim.ToString("dd-MM-yyyy"), 3, parametros);
-                //await ParametroLogProcessoImportacao(context, "ind_situacao", parametros.Status, 4, parametros);
+                await ParametroLogProcessoImportacao(context, "dat_inicio", colunasAtualizadas, parametros);
 
                 progresso?.Report(new Progresso($"70%", 70));
-
-                if (!string.IsNullOrEmpty(parametros.Usuario))
-                    await ParametroLogProcessoImportacao(context, "usuario", parametros.Usuario, 6, parametros);
                 
-                if (!string.IsNullOrEmpty(parametros.Estabelecimento))
-                    await ParametroLogProcessoImportacao(context, "cod_estab", parametros.Estabelecimento, 8, parametros);
-
-                if (!string.IsNullOrEmpty(parametros.Descricao))
-                    await ParametroLogProcessoImportacao(context, "descricao", parametros.Descricao, 9, parametros);
-                
-      
-                progresso?.Report(new Progresso($"80%", 80));
-
-                //Botão pesquisar
+                      //Botão pesquisar
                 url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_consulta_rel_proc_imp/safilcm3w_consulta_rel_proc_impcb_pesquisarclicked";
 
                 json_content = $$$"""
@@ -1525,7 +1616,7 @@ namespace TaxZone.Services
 
                 await PostAsyncNoResponse(context.Empresa, url, json_content);
 
-                progresso?.Report(new Progresso($"90%", 90));
+                progresso?.Report(new Progresso($"80%", 80));
 
                 //Recuperar dados
                 url = $"https://www.onesourcetax.com/amer1/oms-taxone-11/ws/dataManagerController/getDataBundlePage?count=100&dataManagerId={context.d_consulta_rel_proc_imp_grid}&start=1";
@@ -1538,6 +1629,7 @@ namespace TaxZone.Services
 
                 root = await PostAsync(context.Empresa, url, json_content);
 
+                progresso?.Report(new Progresso($"90%", 90));
 
                 List<ProcessoImportacao> processos = new();
 
@@ -1547,7 +1639,7 @@ namespace TaxZone.Services
                     processos.Add(new ProcessoImportacao
                     {
                         NumProcesso = linha[2]!.GetValue<int>(),
-                        CodEmpresa = linha[3]!.GetValue<string>(),
+                        //CodEmpresa = linha[3]?.GetValue<string>(),
                         CodEstab = linha[4]?.GetValue<string>(),
                         //IndProcesso = linha[5]!.GetValue<string>(),
                         Status = linha[6]!.GetValue<string>(),
@@ -1568,20 +1660,31 @@ namespace TaxZone.Services
                 var response = new TaxApiResponse(true, $"Sucesso", context.Empresa);
 
                 response.ProcessosImportacao = processos;
+                context.TelaAtual = TelaTax.RelatorioImportacao;
 
                 return response;
 
             }
             catch (Exception ex)
             {
-                return new TaxApiResponse(false, $"Falha ao executar HTTP POST: {ex.Message}", context.Empresa);
+                context.TelaAtual = null;
+                return new TaxApiResponse(false, $"Falha ao obter logs dos processos de importação: {ex.Message}", context.Empresa);
             }
             finally { progresso?.Report(new Progresso($"100%", 100)); }
         }
 
-        public static async Task ParametroLogProcessoImportacao(TaxContext context, string dwo, string value, int index, ParametrosRelatorioImportacao parametros)
+        public static async Task ParametroLogProcessoImportacao(TaxContext context, string dwo, int index, ParametrosRelatorioImportacao parametros)
         {
-            
+            await ParametroLogProcessoImportacao(context, dwo, new[] { index }, parametros);
+        }
+
+        private static async Task ParametroLogProcessoImportacao(TaxContext context, string dwo, IReadOnlyCollection<int> indices, ParametrosRelatorioImportacao parametros)
+        {
+            string usuarioJson = JsonSerializer.Serialize(string.IsNullOrEmpty(parametros.Usuario) ? null : parametros.Usuario);
+            string estabelecimentoJson = JsonSerializer.Serialize(string.IsNullOrEmpty(parametros.Estabelecimento) ? null : parametros.Estabelecimento);
+            string descricaoJson = JsonSerializer.Serialize(string.IsNullOrEmpty(parametros.Descricao) ? null : parametros.Descricao);
+            string indicesJson = JsonSerializer.Serialize(indices);
+
             string url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_consulta_rel_proc_imp/safgnfw1w_sheet_dw_simplesdw_sheetclicked";
 
             string json_content = $$$"""
@@ -1595,10 +1698,10 @@ namespace TaxZone.Services
                         "{{{parametros.DataFim.ToString("ddMMyyyy000000")}}}",
                         " ",
                         null,
-                        {{{parametros.Usuario}}},
+                        {{{usuarioJson}}},
                         null,
-                        {{{parametros.Estabelecimento}}},
-                        {{{parametros.Descricao}}}]],
+                        {{{estabelecimentoJson}}},
+                        {{{descricaoJson}}}]],
                         [
                         "num_proc",
                         "dat_inicio",
@@ -1611,9 +1714,7 @@ namespace TaxZone.Services
                         "descricao"
                         ]
                     ],
-                    "updatedColumns": [
-                        {{{index}}}
-                    ]
+                    "updatedColumns": {{{indicesJson}}}
                     }
                 },
                 {"command": "UPDATE_DM_ROW_AND_COL","data": {"dataManagerId": "{{{context.d_consulta_rel_proc_imp_grid}}}","currentRow": 0,"currentControlName": "","displayedRowCount": 0,"currentPage": 1}}],
@@ -1621,27 +1722,12 @@ namespace TaxZone.Services
             """;
                 
             await PostAsyncNoResponse(context.Empresa, url, json_content);
-                
-            /*
-            url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_consulta_rel_proc_imp/safilcm3w_consulta_rel_proc_impdw_sheetitemchanged";
-
-            json_content = $$$"""
-                    {
-                    "vm": "{{{context.NewViews}}}",
-                    "menuPath": "Controles > Relatórios > Relatório por Processo > Importação",
-                    "moduleExe": "safil","parameters": {"row": 1,"dwo": "{{{dwo}}}#{{{context.DataManagerId}}}","data": "{{{value}}}"},"commands": [                        
-                    {"command": "UPDATE_DM_ROW_AND_COL","data": {"dataManagerId": "{{{context.d_consulta_rel_proc_imp_grid}}}","currentRow": 0,"currentControlName": "","displayedRowCount": 0,"currentPage": 1}}                      ],
-                    "storageID": "{{{context.StorageId}}}"
-                }
-                """;
-
-            await PostAsyncNoResponse(context.Empresa, url, json_content);
-            */
-            
         }
 
         public static async Task<TaxApiResponse> BaixarRelatorioProcessoImportacao(TaxContext context, int row, string path)
         {
+            context.TelaAtual = null;
+
             if (string.IsNullOrEmpty(Config.Cookie))
                 throw new ArgumentException("Cookie não encontrado!");
 
@@ -1687,6 +1773,7 @@ namespace TaxZone.Services
                 string modulo = "JOB SERVIDOR";
 
                 var context = GetContext(empresa);
+                context.TelaAtual = null;
 
                 if (string.IsNullOrEmpty(Config.Cookie))
                     throw new ArgumentException("Cookie não encontrado!");
@@ -1722,6 +1809,7 @@ namespace TaxZone.Services
                     """;
 
                 var root = await PostAsync(context.Empresa, url, json_content);
+                context.TelaAtual = TelaTax.ProgramacaoJobImportacao;
 
                 context.NewViews2 = root["VD"]?["NewViews"]?[0]?.GetValue<string>();
                 context.DataManagerId = root["VD"]?["Commands"]?[0]?["parameters"]?["dataManagerId"]?.GetValue<string>();
@@ -1784,13 +1872,13 @@ namespace TaxZone.Services
                     """;
 
                 root = await PostAsync(context.Empresa, url, json_content);
+                context.TelaAtual = TelaTax.ExecucaoJobImportacao;
 
                 progresso?.Report(new Progresso($"Programando job {context.Empresa}", 40));
 
                 List<ArquivoImportacao> arquivos = new();
 
                 int row = 0;
-                int selected_rows = 0;
                 foreach (JsonArray linha in root[3]!.AsArray())
                 {
                     row++;
@@ -1807,7 +1895,7 @@ namespace TaxZone.Services
                             NumeroArquivo = linha[2]!.GetValue<int>(),
                             // DescricaoArquivo = linha[3]!.GetValue<string>(),
                             NomeTabelaWork = linha[4]!.GetValue<string>(),
-                             QtdRegistros = linha[5]!.GetValue<int>(),
+                             //QtdRegistros = linha[5]!.GetValue<int>(),
                             // IndAtoCotepe = linha[6]!.GetValue<string>(),
                             // IndEstabGrp = linha[7]!.GetValue<string>(),
                             // IndMultiLoad = linha[8]!.GetValue<string>()
@@ -1816,17 +1904,6 @@ namespace TaxZone.Services
                         //SELECIONAR CADA TABELA
                         url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_prog_job_imp_taxone/safilcm3w_prog_job_imp_taxonedw_arquivosclicked";
 
-                        /*
-                        json_content = $$$"""
-                            {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
-                            "parameters":{"xpos":0,"ypos":0,"row":{{{row}}},"dwo":"descricao_arquivo#{{{context.d_lis_arquivos_imp}}}"},
-                            "commands":[
-                                {"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},
-                                {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_uf_tab_taxone}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                                {"command":"UPDATE_CLICKED_DM_ROW","data":{"dataManagerId":"{{{context.d_lis_arquivos_imp}}}","row":{{{row}}}}}],
-                            "storageID":"{{{context.StorageId}}}"}
-                            """;
-                        */
                         json_content = $$$"""
                             {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
                             "parameters":{"xpos":0,"ypos":0,"row":{{{row}}},"dwo":"descricao_arquivo#{{{context.d_lis_arquivos_imp}}}"},
@@ -1835,7 +1912,6 @@ namespace TaxZone.Services
 
                         root = await PostAsync(context.Empresa, url, json_content);
 
-                        selected_rows++;
                     }
                 }
 
@@ -1866,16 +1942,6 @@ namespace TaxZone.Services
                 //Botão adicionar arquivos
                 url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_prog_job_imp_taxone/safilcm3w_prog_job_imp_taxonecb_adicionaclicked";
 
-                /*
-                json_content = $$$"""
-                    {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
-                    "commands":[
-                        {"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},
-                        {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_uf_tab_taxone}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                        {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lis_arquivos_imp}}}","currentRow":4,"currentControlName":"","displayedRowCount":4,"currentPage":1}}],
-                    "storageID":"{{{context.StorageId}}}"}
-                    """;
-                */
                 json_content = $$$"""
                     {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
                      "storageID":"{{{context.StorageId}}}"}
@@ -1893,7 +1959,7 @@ namespace TaxZone.Services
                 int codEmpresa = Empresa.GetCodEmpresa(context.Empresa);
 
                 //Percorre todas as linhas setando os parametros
-                for(int i = 1; i <= selected_rows; i++)
+                for(int i = 1; i <= arquivos.Count; i++)
                 {
                     string indLimitaPeriodo = "S";
 
@@ -1950,32 +2016,18 @@ namespace TaxZone.Services
                     }
                     """;
 
-                     await PostAsyncNoResponse(context.Empresa, url, json_content);
-                    
+                    var rowOperationsBatch = JsonNode.Parse(json_content)!.AsObject();
+                    var rowOperationArguments = rowOperationsBatch["parameters"]!["args"]!.AsArray();
+                    string multiOperationUrl = url;
 
                     url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safilcm3/w_prog_job_imp_taxone/safilcm3w_prog_job_imp_taxonedw_sheetitemchanged";
 
-                    //dataini
-                    /*
-                    json_content = $$$"""
-                        {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
-                        "parameters":{"row":{{{i}}},"dwo":"data_ini#{{{context.d_prog_job_imp_uf_tab_taxone}}}",
-                        "data":"{{{dataIni.ToString("yyyy-MM-dd 00:00:00:000000")}}}"},
-                        "commands":[
-                            {"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},
-                            {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_uf_tab_taxone}}}","currentRow":{{{i}}},"currentControlName":"perc_erro","displayedRowCount":10,"currentPage":1}},
-                            {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lis_arquivos_imp}}}","currentRow":{{{i-1}}},"currentControlName":"","displayedRowCount":0,"currentPage":1}}],
-                        "storageID":"{{{context.StorageId}}}"}
-                        """;
-                    */
-                    json_content = $$$"""
+                    string dataIniPayload = $$$"""
                         {"vm":"{{{context.NewViews2}}}","menuPath":"Importação > Importação > Programação","moduleExe":"safil",
                         "parameters":{"row":{{{i}}},"dwo":"data_ini#{{{context.d_prog_job_imp_uf_tab_taxone}}}",
                         "data":"{{{dataIni.ToString("yyyy-MM-dd 00:00:00:000000")}}}"},
                         "storageID":"{{{context.StorageId}}}"}
                         """;
-
-                    await PostAsyncNoResponse(context.Empresa, url, json_content);
 
                     //datafim
                     json_content = $$$"""
@@ -1988,8 +2040,10 @@ namespace TaxZone.Services
                         "data":{"dataManagerId":"{{{context.d_lis_arquivos_imp}}}","currentRow":{{{i-1}}},"currentControlName":"","displayedRowCount":0,"currentPage":1}}],
                         "storageID":"{{{context.StorageId}}}"}
                         """;
-                    
-                    await PostAsyncNoResponse(context.Empresa, url, json_content);
+
+                    rowOperationArguments.Add(CreateMultiOperationArgument(url, dataIniPayload, context.NewViews2));
+                    rowOperationArguments.Add(CreateMultiOperationArgument(url, json_content, context.NewViews2));
+                    await PostAsyncNoResponse(context.Empresa, multiOperationUrl, rowOperationsBatch.ToJsonString());
 
                     //limpa tabela
                     json_content = $$$"""
@@ -2003,8 +2057,7 @@ namespace TaxZone.Services
                         "storageID":"{{{context.StorageId}}}"}
                         """;
 
-
-                    await PostAsyncNoResponse(context.Empresa, url, json_content);
+                    string limpaTabelaPayload = json_content;
 
                     //limita periodo
                     json_content = $$$"""
@@ -2014,50 +2067,16 @@ namespace TaxZone.Services
                         "storageID":"{{{context.StorageId}}}"}
                         """;
 
-                    await PostAsyncNoResponse(context.Empresa, url, json_content);
+                    var cleanupBatch = JsonNode.Parse(rowOperationsBatch.ToJsonString())!.AsObject();
+                    var cleanupArguments = new JsonArray();
+                    cleanupBatch["parameters"]!["args"] = cleanupArguments;
+                    cleanupArguments.Add(CreateMultiOperationArgument(url, limpaTabelaPayload, context.NewViews2));
+                    cleanupArguments.Add(CreateMultiOperationArgument(url, json_content, context.NewViews2));
+                    await PostAsyncNoResponse(context.Empresa, multiOperationUrl, cleanupBatch.ToJsonString());
 
                     if (arquivos[i - 1].NomeTabelaWork == "SAFX04" || arquivos[i - 1].NomeTabelaWork == "SAFX2013")
                     {
-  
                         url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/ResumeOperation/PerformMultiOperation";
-
-                        //codestab
-                        json_content = $$$"""
-                            {
-                              "menuPath": "Importação > Importação > Programação",
-                              "moduleExe": "safil",
-                              "parameters": {
-                                "targetName": "safil",
-                                "args": [
-                                  [
-                                    "safilcm3/w_prog_job_imp_taxone/safilcm3w_prog_job_imp_taxonedw_sheetitemchanged",
-                                    "{\"vm\":\"{{{context.NewViews2}}}\",\"menuPath\":\"Importação > Importação > Programação\",\"moduleExe\":\"safil\",\"parameters\":{\"row\":{{{i}}},\"dwo\":\"cod_estab#{{{context.d_prog_job_imp_uf_tab_taxone}}}\",\"data\":\"1\"},\"commands\":[{\"command\":\"UPDATE_CURRENT_KEY\",\"data\":{\"key\":\"none\"}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_prog_job_imp_uf_tab_taxone}}}\",\"currentRow\":{{{i}}},\"currentControlName\":\"cod_estab\",\"displayedRowCount\":10,\"currentPage\":1}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_lis_arquivos_imp}}}\",\"currentRow\":0,\"currentControlName\":\"\",\"displayedRowCount\":0,\"currentPage\":1}}]}",
-                                    "{{{context.NewViews2}}}",
-                                    "safil"
-                                  ],
-                                  [
-                                    "/dataManagerController/forceBundleUpdate",
-                                    "{\"menuPath\":\"Importação > Importação > Programação\",\"moduleExe\":\"safil\",\"commands\":[{\"command\":\"UPDATE_CURRENT_KEY\",\"data\":{\"key\":\"none\"}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_prog_job_imp_uf_tab_taxone}}}\",\"currentRow\":{{{i}}},\"currentControlName\":\"cod_estab\",\"displayedRowCount\":10,\"currentPage\":1}},{\"command\":\"UPDATE_BUNDLE\",\"data\":{\"dataManagerId\":\"{{{context.d_prog_job_imp_uf_tab_taxone}}}\",\"updatedRows\":[{{{i}}}],\"bundle\":[{\"0\":\"decimal(0)\",\"1\":\"decimal(0)\",\"2\":\"decimal(0)\",\"3\":\"char(3)\",\"4\":\"char(6)\",\"5\":\"datetime\",\"6\":\"datetime\",\"7\":\"decimal(0)\",\"8\":\"char(1)\",\"9\":\"datetime\",\"10\":\"datetime\",\"11\":\"char(1)\",\"12\":\"char(1)\",\"13\":\"char(1)\",\"14\":\"char(1)\",\"15\":\"char(1)\",\"16\":\"char(1)\",\"17\":\"char(1)\",\"18\":\"char(1)\",\"19\":\"char(1)\",\"20\":\"char(1)\",\"21\":\"char(1)\",\"22\":\"char(1)\",\"23\":\"char(9)\",\"24\":\"char(9)\",\"25\":\"char(3)\",\"26\":\"char(1)\",\"27\":\"number\"},{\"0\":\"compute_1\",\"1\":\"teste_empresa\"},[[{\"WM$%S\":2,\"WM$%CS\":\"0000000000000000000000000000\",\"computed\":{\"compute_1\":\"00{{{arquivos[i-1].GrupoArquivo}}}0{{{arquivos[i-1].NumeroArquivo}}}\",\"teste_empresa\":0}},{{{numJob}}},{{{arquivos[i-1].GrupoArquivo}}},{{{arquivos[i-1].NumeroArquivo}}},\"{{{codEmpresa}}}\",\"1\",null,null,100,\"N\",null,null,\"P\",\"N\",\"N\",\"S\",\"{{{indLimitaPeriodo}}}\",null,\"N\",\"N\",\"N\",\"N\",\"N\",\"S\",null,null,\"{{{codEmpresa}}}\",\"{{{arquivos[i - 1].IndEstabGrp}}}\",0]],[\"num_job\",\"grupo_arquivo\",\"numero_arquivo\",\"cod_empresa\",\"cod_estab\",\"data_ini\",\"data_fim\",\"perc_erro\",\"ind_aborta_job\",\"dat_ini_exec\",\"dat_fim_exec\",\"import_status\",\"ind_drop_tab\",\"ind_periodo\",\"ind_sobrepor_reg\",\"ind_lim_periodo\",\"ind_ato_cotepe\",\"det_job_import_ind_log_x2013\",\"ind_valid_x2013\",\"ind_data_averb_x48\",\"ind_gera_x530\",\"ind_gera_x751\",\"ind_valid_cep_x04\",\"grupo_x188\",\"grupo_x189\",\"estabelecimento_cod_empresa\",\"ind_estab_grp\",\"protect\"]],\"dirtyColumns\":\"@{{{i}}}:5,\"}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_lis_arquivos_imp}}}\",\"currentRow\":0,\"currentControlName\":\"\",\"displayedRowCount\":0,\"currentPage\":1}}]}",
-                                    null
-                                  ],
-                                  [
-                                    "safilcm3/w_prog_job_imp_taxone/safilcm3w_prog_job_imp_taxonedw_sheetitemfocuschanged",
-                                    "{\"vm\":\"{{{context.NewViews2}}}\",\"menuPath\":\"Importação > Importação > Programação\",\"moduleExe\":\"safil\",\"parameters\":{\"row\":1,\"dwo\":\"data_fim#{{{context.d_prog_job_imp_uf_tab_taxone}}}\"},\"commands\":[{\"command\":\"UPDATE_CURRENT_KEY\",\"data\":{\"key\":\"none\"}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_prog_job_imp_uf_tab_taxone}}}\",\"currentRow\":{{{i}}},\"currentControlName\":\"data_fim\",\"displayedRowCount\":10,\"currentPage\":1}},{\"command\":\"UPDATE_DM_ROW_AND_COL\",\"data\":{\"dataManagerId\":\"{{{context.d_lis_arquivos_imp}}}\",\"currentRow\":0,\"currentControlName\":\"\",\"displayedRowCount\":0,\"currentPage\":1}}]}",
-                                    "{{{context.NewViews2}}}",
-                                    "safil"
-                                  ]
-                                ]
-                              },
-                              "commands": [
-                                {"command": "UPDATE_CURRENT_KEY","data": {"key": "none"}},
-                                {"command": "UPDATE_DM_ROW_AND_COL","data": {"dataManagerId": "{{{context.d_prog_job_imp_uf_tab_taxone}}}","currentRow": {{{i}}},
-                                    "currentControlName": "data_fim","displayedRowCount": 10,"currentPage": 1}},
-                                {"command": "UPDATE_DM_ROW_AND_COL","data": {"dataManagerId": "{{{context.d_lis_arquivos_imp}}}","currentRow": 0,
-                                    "currentControlName": "","displayedRowCount": 0,"currentPage": 1}}
-                              ],
-                              "storageID": "{{{context.StorageId}}}"
-                            }
-                            """;
 
                         //codestab
                         json_content = $$$"""
@@ -2095,9 +2114,8 @@ namespace TaxZone.Services
 
                     if (arquivos[i-1].NomeTabelaWork == "SAFX04")
                     {
-
                         url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/ResumeOperation/PerformMultiOperation";
-                        
+
                         //valida cep
                         json_content = $$$"""
                               {
@@ -2144,7 +2162,6 @@ namespace TaxZone.Services
 
                         await PostAsyncNoResponse(context.Empresa, url, json_content);
                     }
-
                 }
 
                 //salvar
@@ -2228,18 +2245,6 @@ namespace TaxZone.Services
                 //Selecionar job
                 url = "https://www.onesourcetax.com/amer1/oms-taxone-11/ws/safobfw/uo_lib_proc_parametros/safobfwuo_lib_proc_parametrosdw_parametrositemchanged";
 
-                /*
-                json_content = $$$"""
-                    {"vm":"{{{context.uo_parametros}}}","menuPath":"Importação > Importação > Execução","moduleExe":"safil",
-                    "parameters":{"row":1,"dwo":"col1#{{{context.DataManagerId}}}","data":{{{numJob}}}},"commands":[{"command":"UPDATE_CURRENT_KEY","data":{"key":"none"}},
-                    {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_processos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                    {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_lib_proc_lista_arquivos}}}","currentRow":0,"currentControlName":"","displayedRowCount":10,"currentPage":1}},
-                    {"command":"UPDATE_BUNDLE_CURRENT_ROW_DELAYED","data":{"dataManagerId":"{{{context.DataManagerId}}}","bundle":[{"0":"number"},{},[[{"WM$%S":3,"WM$%CS":"1","computed":{}},{{{numJob}}}]],["col1"]],
-                    "updatedColumns":[1]}},{"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.d_prog_job_imp_frmwk}}}","currentRow":0,"currentControlName":"","displayedRowCount":0,"currentPage":1}},
-                    {"command":"UPDATE_DM_ROW_AND_COL","data":{"dataManagerId":"{{{context.dd_lib_proc_numeric}}}","currentRow":1,"currentControlName":"descricao","displayedRowCount":124,"currentPage":1}}],
-                    "storageID":"{{{context.StorageId}}}"}
-                    """;
-                */
                 json_content = $$$"""
                     {"vm":"{{{context.uo_parametros}}}","menuPath":"Importação > Importação > Execução","moduleExe":"safil",
                     "parameters":{"row":1,"dwo":"col1#{{{context.DataManagerId}}}","data":{{{numJob}}}},"
@@ -2272,7 +2277,8 @@ namespace TaxZone.Services
             }
             catch (Exception ex)
             {
-                throw new Exception($"Falha ao executar ParametroRelatorioImportacao: {ex.Message}");
+                GetContext(empresa).TelaAtual = null;
+                throw new InvalidOperationException($"Falha ao programar JOB: {ex.Message}", ex);
             }
             finally
             {

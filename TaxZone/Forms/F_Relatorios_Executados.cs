@@ -29,7 +29,12 @@ namespace TaxZone
             });
 
             var retorno = await ApiTax.ObterRelatorio(taxContext, progresso);
-            if (retorno is null || !retorno.Success) this.Close();
+            if (!retorno.Success)
+            {
+                MessageBox.Show(retorno.Message, "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                this.Close();
+                return;
+            }
 
             PopulaDataGrid(retorno.ProcessosRelatorio);
         }
@@ -37,7 +42,7 @@ namespace TaxZone
         public void PopulaDataGrid(List<ProcessoRelatorio> processos)
         {
             Text = "Relatórios " + taxContext.Empresa;
-            if (processos is null || processos.Count <= 0) return;
+            if (processos is null) return;
 
             this.processos = processos;
 
@@ -125,7 +130,12 @@ namespace TaxZone
             pb_loading.Visible = true;
             dgv_relatorios.Visible = false;
             var retorno = await ApiTax.ObterRelatorio(taxContext, progresso);
-            if (!retorno.Success) this.Close();
+            if (!retorno.Success)
+            {
+                MessageBox.Show(retorno.Message, "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                this.Close();
+                return;
+            }
 
             PopulaDataGrid(retorno.ProcessosRelatorio);
         }

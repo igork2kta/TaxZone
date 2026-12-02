@@ -253,7 +253,7 @@
                                                 WHERE DTH_INCLUSAO IS NULL
                                                   AND COD_EMPRESA = '{0}'
                                                   AND COD_ESTAB IN ({1})
-                                                  AND {2}
+                                                  AND ({2})
                                                   AND DAT_FISCAL BETWEEN '{3}' and '{4}'";
 
         public const string pendentesSafx43 = @"SELECT COUNT(1)
@@ -261,13 +261,13 @@
                                                 WHERE DTH_INCLUSAO IS NULL
                                                   AND COD_EMPRESA = '{0}'
                                                   AND COD_ESTAB IN ({1})
-                                                  AND {2}
+                                                  AND ({2})
                                                   AND DAT_FISCAL BETWEEN '{3}' and '{4}'";
 
         public const string pendentesSafx04 = @"SELECT COUNT(1)
                                                 FROM SAFX04
                                                 WHERE DTH_INCLUSAO IS NULL
-                                                   AND {0}";
+                                                   AND ({0})";
 
         public const string pendentesSafx2013 = @"SELECT COUNT(1)
                                                   FROM SAFX2013

@@ -40,6 +40,7 @@
             ckb_mes_aberto = new CheckBox();
             tb_cookie = new TextBox();
             bt_login = new Button();
+            ckb_login_rapido = new CheckBox();
             dtp_periodo_fim = new DateTimePicker();
             label30 = new Label();
             dtp_periodo_inicio = new DateTimePicker();
@@ -134,6 +135,7 @@
             groupBox1.Controls.Add(ckb_mes_aberto);
             groupBox1.Controls.Add(tb_cookie);
             groupBox1.Controls.Add(bt_login);
+            groupBox1.Controls.Add(ckb_login_rapido);
             groupBox1.Controls.Add(dtp_periodo_fim);
             groupBox1.Controls.Add(label30);
             groupBox1.Controls.Add(dtp_periodo_inicio);
@@ -206,10 +208,10 @@
             // tb_cookie
             // 
             tb_cookie.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            tb_cookie.Location = new Point(676, 18);
+            tb_cookie.Location = new Point(696, 18);
             tb_cookie.Multiline = true;
             tb_cookie.Name = "tb_cookie";
-            tb_cookie.Size = new Size(367, 62);
+            tb_cookie.Size = new Size(347, 62);
             tb_cookie.TabIndex = 71;
             tb_cookie.TextChanged += tb_cookie_TextChanged;
             // 
@@ -222,6 +224,18 @@
             bt_login.Text = "Login TAX";
             bt_login.UseVisualStyleBackColor = true;
             bt_login.Click += bt_login_Click;
+            // 
+            // ckb_login_rapido
+            // 
+            ckb_login_rapido.AutoSize = true;
+            ckb_login_rapido.Checked = true;
+            ckb_login_rapido.CheckState = CheckState.Checked;
+            ckb_login_rapido.Location = new Point(630, 18);
+            ckb_login_rapido.Name = "ckb_login_rapido";
+            ckb_login_rapido.Size = new Size(63, 19);
+            ckb_login_rapido.TabIndex = 79;
+            ckb_login_rapido.Text = "Rápido";
+            ckb_login_rapido.UseVisualStyleBackColor = true;
             // 
             // dtp_periodo_fim
             // 
@@ -793,6 +807,7 @@
         private DateTimePicker dtp_periodo_inicio;
         private CheckBox ckb_renew_task;
         private Button bt_login;
+        private CheckBox ckb_login_rapido;
         private CheckBox ckb_mes_aberto;
         private DataGridView dgv_comparativo_notas;
         private GroupBox groupBox2;

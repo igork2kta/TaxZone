@@ -73,7 +73,7 @@ namespace TaxZone
   
             dgv_relatorio_importacao.DataSource = retorno.ProcessosImportacao;
 
-            dgv_relatorio_importacao.Columns["CodEmpresa"].Visible = false;
+            //dgv_relatorio_importacao.Columns["CodEmpresa"].Visible = false;
 
 
             if (primeiro_carregamento)

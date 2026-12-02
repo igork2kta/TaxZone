@@ -123,12 +123,16 @@ namespace TaxZone
         private async void bt_login_Click(object sender, EventArgs e)
         {
             bt_login.Enabled = false;
+            ckb_login_rapido.Enabled = false;
             abrirTaxToolStripMenuItem.Enabled = false;
             try
             {
-                string cookie = await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax, headless: false);
+                string cookie = ckb_login_rapido.Checked
+                    ? await ApiTax.GetCookieRapido(Config.UsuarioTax, Config.SenhaTax)
+                    : await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax, headless: false);
                 tb_cookie.Text = cookie;
                 ckb_renew_task.Checked = true;
+                _cookieRenew.Start();
             }
             catch (Exception ex)
             {
@@ -137,12 +141,15 @@ namespace TaxZone
             finally
             {
                 bt_login.Enabled = true;
+                ckb_login_rapido.Enabled = true;
                 abrirTaxToolStripMenuItem.Enabled = true;
             }
         }
 
         private async void abrirTaxToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            bt_login.Enabled = false;
+            ckb_login_rapido.Enabled = false;
             abrirTaxToolStripMenuItem.Enabled = false;
             try
             {
@@ -158,6 +165,8 @@ namespace TaxZone
             }
             finally
             {
+                bt_login.Enabled = true;
+                ckb_login_rapido.Enabled = true;
                 abrirTaxToolStripMenuItem.Enabled = true;
             }
         }
@@ -648,9 +657,7 @@ namespace TaxZone
                 {
                     TaxContext context = ApiTax.GetContext(empresa);
 
-                    var response = await ApiTax.VerificaUltimoRelatorioConcluido(
-                        empresa,
-                        context);
+                    var response = await ApiTax.VerificaUltimoRelatorioConcluido(context);
 
                     finalizado = response.Completed;
 
@@ -711,12 +718,15 @@ namespace TaxZone
             {
                 TaxContext context = ApiTax.GetContext(empresa);
 
+                /*
                 //Guarda o último processo existente para identificar o relatório que será programado
                 TaxApiResponse anteriores = await ApiTax.ObterRelatorio(context);
                 if (!anteriores.Success)
                     return (anteriores.Message, []);
 
-                int ultimoProcessoAnterior = anteriores.ProcessosRelatorio.Select(p => p.NumProcesso).DefaultIfEmpty(0).Max();
+                //int ultimoJobAnterior = anteriores.ProcessosRelatorio.Select(p => p.NumJob).DefaultIfEmpty(0).Max();
+                int ultimoJobAnterior = 0;
+                */
 
                 var parametros = new ParametrosProcessosCustomizados(
                     "*",
@@ -748,12 +758,12 @@ namespace TaxZone
 
                     progresso.Report(new Progresso($"Aguardando conclusão do relatório de {empresa}", Math.Min(99, tentativa)));
 
-                    TaxApiResponse atual = await ApiTax.ObterRelatorio(context);
-                    if (!atual.Success)
+                    TaxApiResponse atual = await ApiTax.VerificaUltimoRelatorioConcluido(context);
+                    if (!atual.Completed)
                         continue;
 
                     processo = atual.ProcessosRelatorio
-                        .Where(p => p.NumProcesso > ultimoProcessoAnterior)
+                        .Where(p => p.NumProcesso == atual.ProcessosRelatorio[0].NumProcesso)
                         .OrderByDescending(p => p.NumProcesso)
                         .FirstOrDefault(p => p.Status.Equals("ENCERRADO", StringComparison.OrdinalIgnoreCase));
 

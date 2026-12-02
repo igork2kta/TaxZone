@@ -6,6 +6,21 @@ using System.Threading.Tasks;
 
 namespace TaxZone.DTO
 {
+    public enum TelaTax
+    {
+        RelatorioImportacao,
+        ProcessosCustomizados,
+        ProgramacaoJobImportacao,
+        ExecucaoJobImportacao
+    }
+
+    public enum AbaProcessosCustomizados
+    {
+        Parametros = 1,
+        Processos = 2,
+        Arquivos = 4
+    }
+
     public class TaxContext
     {
         public string Empresa { get; set; }
@@ -37,6 +52,14 @@ namespace TaxZone.DTO
         public string UniqueIdListaArquivos { get; set; }
 
         public string d_consulta_rel_proc_imp_grid { get; set; }
+
+        public TelaTax? TelaAtual { get; set; }
+
+        public AbaProcessosCustomizados? AbaProcessosAtual { get; set; }
+
+        public string? IdGridProcessos { get; set; }
+
+        public string? IdBotaoListarProcessos { get; set; }
 
 
         public string d_prog_job_imp_uf_tab_taxone { get; set; }
