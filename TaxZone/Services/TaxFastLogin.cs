@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using TaxZone.DTO;
 
 namespace TaxZone.Services
 {
@@ -16,6 +17,13 @@ namespace TaxZone.Services
         }
 
         internal static async Task<CookieContainer> LoginAsync(string usuario, string senha)
+        {
+            var cookies = await AuthenticateAsync(usuario, senha);
+            await ValidateSessionAsync(cookies);
+            return cookies;
+        }
+
+        internal static async Task<CookieContainer> AuthenticateAsync(string usuario, string senha)
         {
             if (string.IsNullOrWhiteSpace(usuario) || string.IsNullOrEmpty(senha))
                 throw new ArgumentException("Informe o usuário e a senha do Tax nas credenciais.");
@@ -61,21 +69,73 @@ namespace TaxZone.Services
             if (!string.Equals(finalPage.Host, "www.onesourcetax.com", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("O login rápido não foi concluído. Confira as credenciais ou use o login normal.");
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, StorageUri);
-            ApiTax.AddTaxHeaders(request, "EMR");
-            request.Content = new StringContent("{\"storageID\":\"\"}", Encoding.UTF8, "application/json");
-            using var response = await client.SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            if (!document.RootElement.TryGetProperty("storageID", out var storageId)
+            return cookies;
+        }
+
+        internal static async Task ValidateSessionAsync(CookieContainer cookies)
+        {
+            using var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                CookieContainer = cookies,
+                AutomaticDecompression = DecompressionMethods.All
+            };
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
+            using var document = await PostProductAsync(client, StorageUri, "{\"storageID\":\"\"}");
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("storageID", out var storageId)
                 || storageId.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(storageId.GetString()))
                 throw new InvalidOperationException("A sessão foi autenticada, mas o Tax One não retornou um storageID válido.");
 
+            string payload = JsonSerializer.Serialize(new { storageID = storageId.GetString() });
+            string companyPayload = JsonSerializer.Serialize(new
+            {
+                empresa = Empresa.GetCodEmpresa("EMR").ToString("000"),
+                client = Empresa.GetEmpresaTax("EMR"),
+                estabelecimento = "",
+                codModLicParameter = "PROCESSOS CUSTOMIZADOS",
+                storageID = storageId.GetString()
+            });
+            using var company = await PostProductAsync(client, new Uri(StorageUri, "empEstabConfig"), companyPayload);
+            using var module = await PostProductAsync(client, new Uri(StorageUri, "../safcp/safcp/safcpsafcpopen"), payload);
+            if (module.RootElement.ValueKind != JsonValueKind.Object
+                || !module.RootElement.TryGetProperty("storageID", out var moduleStorage)
+                || moduleStorage.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(moduleStorage.GetString()))
+                throw new InvalidOperationException("O Tax One não confirmou a abertura do módulo de processos.");
+            if (module.RootElement.TryGetProperty("Commands", out var commands)
+                && commands.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var command in commands.EnumerateArray())
+                {
+                    if (command.ValueKind == JsonValueKind.Object
+                        && command.TryGetProperty("parameters", out var parameters)
+                        && parameters.ValueKind == JsonValueKind.Object
+                        && parameters.TryGetProperty("text", out var text)
+                        && text.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(text.GetString()))
+                        throw new InvalidOperationException($"O Tax One recusou a abertura do módulo: {text.GetString()}");
+                }
+            }
+
             string cookie = cookies.GetCookieHeader(StorageUri);
             if (string.IsNullOrWhiteSpace(cookie))
                 throw new InvalidOperationException("O login rápido não retornou cookies para o Tax One.");
-            return cookies;
+        }
+
+        private static async Task<JsonDocument> PostProductAsync(HttpClient client, Uri uri, string payload)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+            ApiTax.AddTaxHeaders(request, "EMR");
+            request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await client.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Falha ao inicializar a sessão do Tax One em {uri.AbsolutePath} (HTTP {(int)response.StatusCode}).",
+                    null, response.StatusCode);
+            string content = await response.Content.ReadAsStringAsync();
+            return JsonDocument.Parse(string.IsNullOrEmpty(content) ? "{}" : content);
         }
 
         private static async Task<Uri> SendFormAsync(HttpClient client, Uri uri, Dictionary<string, string> fields)

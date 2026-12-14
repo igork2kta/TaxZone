@@ -1,6 +1,7 @@
 ﻿using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas.Parser;
 using System.Data;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using TaxZone.Data;
@@ -24,8 +25,7 @@ namespace TaxZone
             cb_status.SelectedIndex = 0;
             cb_ferramentas.SelectedIndex = 0;
 
-            //se não fizer isso fica vinculado com os combo box e se alterar la altera aqui tambem
-            lbox_empresas.DataSource = new List<string>(Empresa.ListaEmpresas);
+            lbox_empresas.DataSource = Empresa.ListaEmpresas;
 
             //Preenchimento das datas
             DateTime referenciaAnterior = DateTime.Now.AddMonths(-1);
@@ -57,7 +57,6 @@ namespace TaxZone
             dgv_pendencia_processamento.Columns["Id"].Visible = false;
             dgv_pendencia_processamento.Columns["CancellationTokenSource"].Visible = false;
             dgv_pendencia_processamento.Columns["Parametros"].Visible = false;
-
 
             dgv_pendencia_processamento.Columns["BtnAcao"].Width = 60;
             dgv_pendencia_processamento.Columns["BtnAcao"].HeaderText = "Ação";
@@ -93,9 +92,7 @@ namespace TaxZone
         #region MUDANÇA DE VALORES
 
         private void credenciaisToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            var f_credenciais = new F_Credenciais().ShowDialog();
-        }
+         => new F_Credenciais().ShowDialog();
 
         private void ckb_mes_aberto_CheckedChanged(object sender, EventArgs e)
         {
@@ -118,18 +115,56 @@ namespace TaxZone
             => Globais.gerarArquivo = ckb_gerar_arquivo.Checked;
 
         private void ckb_fracionar_valores_CheckedChanged(object sender, EventArgs e)
-                => Globais.fracionarValores = ckb_fracionar_valores.Checked;
+            => Globais.fracionarValores = ckb_fracionar_valores.Checked;
+
+        private async void ckb_renew_task_CheckedChanged(object sender, EventArgs e)
+        {
+            if (ckb_renew_task.Checked) _cookieRenew.Start();
+            else await _cookieRenew.StopAsync();
+        }
+
+        private void tb_cookie_TextChanged(object sender, EventArgs e)
+        {
+            Config.Cookie = tb_cookie.Text;
+            //Renova os contextos para a nova sessão
+            ApiTax.ResetContext();
+        }
+
+        private void dtp_periodo_inicio_ValueChanged(object sender, EventArgs e)
+        {
+           Globais.dataInicio = dtp_periodo_inicio.Value;
+            AtualizarComparativoNotas();
+        }
+
+        private void dtp_periodo_fim_ValueChanged(object sender, EventArgs e)
+        {
+            Globais.dataFim = dtp_periodo_fim.Value;
+            AtualizarComparativoNotas();
+        }
+
+        private void ckb_job_automatico_CheckedChanged(object sender, EventArgs e)
+            =>Globais.jobAutomatico = ckb_job_automatico.Checked;
+
+        private void lbox_empresas_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (!_formCarregado) return;
+            AtualizarComparativoNotas();
+        }
+
+        #endregion
 
         private async void bt_login_Click(object sender, EventArgs e)
         {
+            using var status = new StatusTask(statusStrip, "Login no Tax...");
+            var progresso = new Progress<Progresso>(status.Atualizar);
             bt_login.Enabled = false;
             ckb_login_rapido.Enabled = false;
             abrirTaxToolStripMenuItem.Enabled = false;
             try
             {
                 string cookie = ckb_login_rapido.Checked
-                    ? await ApiTax.GetCookieRapido(Config.UsuarioTax, Config.SenhaTax)
-                    : await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax, headless: false);
+                    ? await TaxBrowserWindow.GetCookieRapidoAsync(Config.UsuarioTax, Config.SenhaTax, progresso)
+                    : await TaxBrowserWindow.GetCookieAsync(Config.UsuarioTax, Config.SenhaTax, headless: false);
                 tb_cookie.Text = cookie;
                 ckb_renew_task.Checked = true;
                 _cookieRenew.Start();
@@ -153,7 +188,7 @@ namespace TaxZone
             abrirTaxToolStripMenuItem.Enabled = false;
             try
             {
-                await ApiTax.OpenTaxBrowserAsync();
+                await TaxBrowserWindow.OpenAsync();
             }
             catch (InvalidOperationException ex)
             {
@@ -170,45 +205,6 @@ namespace TaxZone
                 abrirTaxToolStripMenuItem.Enabled = true;
             }
         }
-
-        private async void ckb_renew_task_CheckedChanged(object sender, EventArgs e)
-        {
-            if (ckb_renew_task.Checked) _cookieRenew.Start();
-            else await _cookieRenew.StopAsync();
-        }
-
-        private void tb_cookie_TextChanged(object sender, EventArgs e)
-        {
-            Config.Cookie = tb_cookie.Text;
-            //Renova os contextos para a nova sessão
-            ApiTax.ResetContext();
-        }
-
-
-        private void dtp_periodo_inicio_ValueChanged(object sender, EventArgs e)
-        {
-           // if (!_formCarregado)
-              //  return;
-
-            Globais.dataInicio = dtp_periodo_inicio.Value;
-
-            AtualizarComparativoNotas();
-        }
-
-        private void dtp_periodo_fim_ValueChanged(object sender, EventArgs e)
-        {
-           // if (!_formCarregado)
-           //    return;
-
-            Globais.dataFim = dtp_periodo_fim.Value;
-
-            AtualizarComparativoNotas();
-        }
-
-        private void ckb_job_automatico_CheckedChanged(object sender, EventArgs e)
-            =>Globais.jobAutomatico = ckb_job_automatico.Checked;
-
-        #endregion
 
         private async void bt_executar_relatorio_Click(object sender, EventArgs e)
         {
@@ -285,7 +281,6 @@ namespace TaxZone
             {
                 List<string> empresasSelecionadas = lbox_empresas.SelectedItems.Cast<string>().ToList();
 
-                TaxContext context;
                 int total = empresasSelecionadas.Count, concluidas = 0;
 
                 var tasks = empresasSelecionadas.Select(async empresa =>
@@ -330,12 +325,6 @@ namespace TaxZone
 
         }
 
-        private void lbox_empresas_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            if (!_formCarregado) return;
-            AtualizarComparativoNotas();
-        }
-
         private void AtualizarComparativoNotas()
         {
             int ano = dtp_periodo_inicio.Value.Year;
@@ -356,22 +345,22 @@ namespace TaxZone
             dgv_comparativo_notas.Columns["id"].Visible = false;
             dgv_comparativo_notas.Columns["ANO"].Visible = false;
             dgv_comparativo_notas.Columns["MES"].Visible = false;
+            
+            //Todas as colunas como readonly
             foreach (DataGridViewColumn coluna in dgv_comparativo_notas.Columns)
-            {
-                coluna.ReadOnly = true;
-            }
-
+               coluna.ReadOnly = true;
+            
+            //Depois libera só as qtd para modificar
             dgv_comparativo_notas.Columns["QTD_SIFAR"].ReadOnly = false;
             dgv_comparativo_notas.Columns["QTD_TAX"].ReadOnly = false;
 
             if (!dt.Columns.Contains("DIFERENÇA"))
-            {
                 dt.Columns.Add("DIFERENÇA", typeof(int), "qtd_sifar - qtd_tax");
-            }
-
+            
             // Move a coluna diferença para antes do status
             dgv_comparativo_notas.Columns["DIFERENÇA"].DisplayIndex =
                 dgv_comparativo_notas.Columns["STATUS"].DisplayIndex;
+            
         }
 
         private void InserirReferenciaBanco()
@@ -406,7 +395,6 @@ namespace TaxZone
                 Banco.AtualizarStatus(status, id);
             }
             AtualizarComparativoNotas();
-
         }
 
         private void dgv_comparativo_notas_CellEndEdit(object sender, DataGridViewCellEventArgs e)
@@ -424,7 +412,6 @@ namespace TaxZone
             int qtdTax = Convert.ToInt32(dgv_comparativo_notas.Rows[e.RowIndex].Cells["QTD_TAX"].Value);
 
             Banco.AtualizarRegistro(qtdSifar, qtdTax, id);
-
         }
 
         private void dgv_comparativo_notas_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -980,15 +967,45 @@ namespace TaxZone
             List<string> empresasSelecionadas = lbox_empresas.SelectedItems.Cast<string>().ToList();
             bool mostrarNaTela = ckb_mostrar_na_tela.Checked;
             string local = cb_local_qtd_notas.Text;
-            bool incluidasHoje = true;
+   
             bool mesAberto = ckb_mes_aberto.Checked;
             bool popularTabela = false;
 
             using var status = new StatusTask(statusStrip, "");
             var progresso = new Progress<Progresso>(status.Atualizar);
 
-            await FuncoesTax.GetQuantidadeNotasFar(periodoIni, periodoFin, empresasSelecionadas, mostrarNaTela, local, mesAberto, popularTabela, progresso);
+            var resultado = await FuncoesTax.GetQuantidadeNotasFar(periodoIni, periodoFin, empresasSelecionadas, mostrarNaTela, local, mesAberto, popularTabela, progresso);
 
+            if (!resultado.Sucesso)
+            {
+                MessageBox.Show(resultado.Mensagem, "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (resultado.Dados is string caminhoArquivo)
+            {
+                DialogResult resposta = MessageBox.Show(
+                    $"{resultado.Mensagem}{Environment.NewLine}Deseja abrir o arquivo?",
+                    "Extração finalizada",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information);
+
+                if (resposta == DialogResult.Yes)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(caminhoArquivo) { UseShellExecute = true });
+                    }
+                    catch (System.ComponentModel.Win32Exception ex)
+                    {
+                        MessageBox.Show($"Não foi possível abrir o arquivo: {ex.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+
+                return;
+            }
+
+            MessageBox.Show(resultado.Mensagem, "Sucesso", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private async void bt_popular_tabela_sifar_Click(object sender, EventArgs e)
@@ -997,7 +1014,6 @@ namespace TaxZone
             DateTime periodoFin = dtp_periodo_fim.Value;
             List<string> empresasSelecionadas = lbox_empresas.SelectedItems.Cast<string>().ToList();
             bool mostrarNaTela = ckb_mostrar_na_tela.Checked;
-            bool incluidasHoje = true;
             bool mesAberto = ckb_mes_aberto.Checked;
             bool popularTabela = true;
             string local = mesAberto ? "MSA" : "SIFAR";
@@ -1063,12 +1079,6 @@ namespace TaxZone
             DataTable dt_icms = DataAccess.ExecuteQuery(Config.DatabaseUserFar, Config.DatabasePasswordFar, banco.database, banco.owner, query);
 
             Util.MostrarDataTable(dt_icms);
-        }
-
-        private void AbrirInterfaceAntigaToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            Form form = new Form1();
-            form.Show();
         }
 
         private void sobreToolStripMenuItem_Click(object sender, EventArgs e)

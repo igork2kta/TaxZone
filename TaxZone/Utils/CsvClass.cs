@@ -253,7 +253,17 @@ namespace TaxZone.Utils
             }
         }
 
-        public static void WriteIntListToCsv(List<int> valores, bool fracionar, string filePath = null)
+        public static string ObterNomePadrao(string funcao, string? empresa = null)
+        {
+            string nomeFuncao = funcao?.Trim().ToUpperInvariant() ?? string.Empty;
+            string nomeEmpresa = empresa?.Trim().ToUpperInvariant();
+
+            return string.IsNullOrWhiteSpace(nomeEmpresa)
+                ? nomeFuncao
+                : $"{nomeFuncao}_{nomeEmpresa}";
+        }
+
+        public static void WriteIntListToCsv(List<int> valores, bool fracionar, string filePath = null, string defaultFileName = null)
         {
             if (string.IsNullOrEmpty(filePath))
             {
@@ -264,6 +274,7 @@ namespace TaxZone.Utils
                 salvarDialog.DefaultExt = "csv";
                 salvarDialog.AddExtension = true;
                 salvarDialog.InitialDirectory = Config.DiretorioPadraoSaida;
+                salvarDialog.FileName = defaultFileName;
 
                 if (salvarDialog.ShowDialog() != DialogResult.OK) return;
 
@@ -304,17 +315,19 @@ namespace TaxZone.Utils
                 SplitCsv(filePath, new FileInfo(filePath).Directory.FullName, 999);
         }
 
-        public static void WriteListToCsv<T>(List<T> valores, bool fracionar, string filePath = null)
+        public static void WriteListToCsv<T>(List<T> valores, bool fracionar, string filePath = null, string defaultFileName = null)
         {
             if (string.IsNullOrEmpty(filePath))
             {
-                SaveFileDialog salvarDialog = new SaveFileDialog();
-
-                salvarDialog.Title = "Salvar arquivo como...";
-                salvarDialog.Filter = "Arquivo separado por vírgula (*.csv)|*.csv|Todos os arquivos (*.*)|*.*";
-                salvarDialog.DefaultExt = "csv";
-                salvarDialog.AddExtension = true;
-                salvarDialog.InitialDirectory = Config.DiretorioPadraoSaida;
+                SaveFileDialog salvarDialog = new SaveFileDialog
+                {
+                    Title = "Salvar arquivo como...",
+                    Filter = "Arquivo separado por vírgula (*.csv)|*.csv|Todos os arquivos (*.*)|*.*",
+                    DefaultExt = "csv",
+                    AddExtension = true,
+                    InitialDirectory = Config.DiretorioPadraoSaida,
+                    FileName = defaultFileName
+                };
 
                 if (salvarDialog.ShowDialog() != DialogResult.OK) return;
 

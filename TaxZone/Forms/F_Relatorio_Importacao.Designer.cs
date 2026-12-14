@@ -297,8 +297,6 @@
         private DateTimePicker dtp_fim;
         private Label label30;
         private DateTimePicker dtp_inicio;
-        private ComboBox cb_status;
-        private Label label1;
         private Label label2;
         private Label label3;
         private Label label4;

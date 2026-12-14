@@ -57,7 +57,6 @@
             credenciaisToolStripMenuItem = new ToolStripMenuItem();
             DiretorioPadraoEntradaToolStripMenuItem = new ToolStripMenuItem();
             DiretorioPadraoSaidaToolStripMenuItem = new ToolStripMenuItem();
-            AbrirInterfaceAntigaToolStripMenuItem = new ToolStripMenuItem();
             abrirTaxToolStripMenuItem = new ToolStripMenuItem();
             sobreToolStripMenuItem = new ToolStripMenuItem();
             cb_ferramentas = new ComboBox();
@@ -88,8 +87,6 @@
             groupBox5 = new GroupBox();
             bt_executar_job = new Button();
             bt_logs_processos_importacao = new Button();
-            label3 = new Label();
-            textBox1 = new TextBox();
             statusStrip = new StatusStrip();
             groupBox1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)dgv_comparativo_notas).BeginInit();
@@ -285,6 +282,7 @@
             dgv_comparativo_notas.Location = new Point(15, 77);
             dgv_comparativo_notas.Name = "dgv_comparativo_notas";
             dgv_comparativo_notas.RowHeadersVisible = false;
+            dgv_comparativo_notas.RowHeadersWidth = 51;
             dgv_comparativo_notas.Size = new Size(563, 395);
             dgv_comparativo_notas.TabIndex = 69;
             dgv_comparativo_notas.CellEndEdit += dgv_comparativo_notas_CellEndEdit;
@@ -367,6 +365,7 @@
             // 
             // menuStrip1
             // 
+            menuStrip1.ImageScalingSize = new Size(20, 20);
             menuStrip1.Items.AddRange(new ToolStripItem[] { configuraçõesToolStripMenuItem, abrirTaxToolStripMenuItem, sobreToolStripMenuItem });
             menuStrip1.Location = new Point(0, 0);
             menuStrip1.Name = "menuStrip1";
@@ -376,7 +375,7 @@
             // 
             // configuraçõesToolStripMenuItem
             // 
-            configuraçõesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { credenciaisToolStripMenuItem, DiretorioPadraoEntradaToolStripMenuItem, DiretorioPadraoSaidaToolStripMenuItem, AbrirInterfaceAntigaToolStripMenuItem });
+            configuraçõesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { credenciaisToolStripMenuItem, DiretorioPadraoEntradaToolStripMenuItem, DiretorioPadraoSaidaToolStripMenuItem });
             configuraçõesToolStripMenuItem.Name = "configuraçõesToolStripMenuItem";
             configuraçõesToolStripMenuItem.Size = new Size(96, 20);
             configuraçõesToolStripMenuItem.Text = "Configurações";
@@ -401,13 +400,6 @@
             DiretorioPadraoSaidaToolStripMenuItem.Size = new Size(203, 22);
             DiretorioPadraoSaidaToolStripMenuItem.Text = "Diretório Padrão Saída";
             DiretorioPadraoSaidaToolStripMenuItem.Click += DiretorioPadraoSaidaToolStripMenuItem_Click;
-            // 
-            // AbrirInterfaceAntigaToolStripMenuItem
-            // 
-            AbrirInterfaceAntigaToolStripMenuItem.Name = "AbrirInterfaceAntigaToolStripMenuItem";
-            AbrirInterfaceAntigaToolStripMenuItem.Size = new Size(203, 22);
-            AbrirInterfaceAntigaToolStripMenuItem.Text = "Abrir Interface Antiga";
-            AbrirInterfaceAntigaToolStripMenuItem.Click += AbrirInterfaceAntigaToolStripMenuItem_Click;
             // 
             // abrirTaxToolStripMenuItem
             // 
@@ -531,8 +523,6 @@
             groupBox4.Controls.Add(dgv_pendencia_processamento);
             groupBox4.Controls.Add(groupBox6);
             groupBox4.Controls.Add(groupBox5);
-            groupBox4.Controls.Add(label3);
-            groupBox4.Controls.Add(textBox1);
             groupBox4.Location = new Point(12, 287);
             groupBox4.Name = "groupBox4";
             groupBox4.Size = new Size(460, 322);
@@ -571,6 +561,7 @@
             dgv_pendencia_processamento.Name = "dgv_pendencia_processamento";
             dgv_pendencia_processamento.ReadOnly = true;
             dgv_pendencia_processamento.RowHeadersVisible = false;
+            dgv_pendencia_processamento.RowHeadersWidth = 51;
             dgv_pendencia_processamento.Size = new Size(266, 186);
             dgv_pendencia_processamento.TabIndex = 65;
             dgv_pendencia_processamento.CellContentClick += dgv_pendencia_processamento_CellContentClick;
@@ -731,27 +722,9 @@
             bt_logs_processos_importacao.UseVisualStyleBackColor = true;
             bt_logs_processos_importacao.Click += bt_logs_processos_importacao_Click;
             // 
-            // label3
-            // 
-            label3.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            label3.AutoSize = true;
-            label3.Location = new Point(281, 663);
-            label3.Name = "label3";
-            label3.Size = new Size(44, 15);
-            label3.TabIndex = 26;
-            label3.Text = "Cookie";
-            // 
-            // textBox1
-            // 
-            textBox1.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            textBox1.Location = new Point(281, 685);
-            textBox1.Multiline = true;
-            textBox1.Name = "textBox1";
-            textBox1.Size = new Size(441, 52);
-            textBox1.TabIndex = 25;
-            // 
             // statusStrip
             // 
+            statusStrip.ImageScalingSize = new Size(20, 20);
             statusStrip.Location = new Point(0, 612);
             statusStrip.Name = "statusStrip";
             statusStrip.Size = new Size(1084, 22);
@@ -834,8 +807,6 @@
         private GroupBox groupBox5;
         private Button bt_executar_job;
         private Button bt_logs_processos_importacao;
-        private TextBox tb_usuario_tax;
-        private TextBox tb_senha_tax;
         private Button bt_relatorios;
         private CheckBox ckb_extracao_canceladas;
         private CheckBox ckb_qtd_canceladas;
@@ -846,8 +817,6 @@
         private CheckBox ckb_diferenca_capa_item;
         private CheckBox ckb_buraco_notas;
         private Button bt_executar_relatorio;
-        private Label label3;
-        private TextBox textBox1;
         private GroupBox groupBox6;
         private CheckBox ckb_gerar_arquivo;
         private CheckBox ckb_fracionar_valores;
@@ -855,7 +824,6 @@
         private ToolStripMenuItem DiretorioPadraoSaidaToolStripMenuItem;
         private ToolStripMenuItem DiretorioPadraoEntradaToolStripMenuItem;
         private CheckBox ckb_mostrar_na_tela;
-        private ToolStripMenuItem AbrirInterfaceAntigaToolStripMenuItem;
         private ToolStripMenuItem abrirTaxToolStripMenuItem;
         private ToolStripMenuItem sobreToolStripMenuItem;
         private Button bt_resetar_contexto;

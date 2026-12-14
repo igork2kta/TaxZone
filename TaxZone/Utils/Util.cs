@@ -43,11 +43,6 @@ namespace TaxZone.Utils
 
         }
 
-        public static string IntListToString(List<int> list)
-        {
-            return string.Join(",", list);
-        }
-
         public static void MostrarDataTable(DataTable table)
         {
             if (table == null || table.Rows.Count == 0)
@@ -73,16 +68,14 @@ namespace TaxZone.Utils
 
             // Cabeçalho
             for (int i = 0; i < colCount; i++)
-            {
                 sb.Append(table.Columns[i].ColumnName.PadRight(colWidths[i] + 2));
-            }
+            
             sb.AppendLine();
 
             // Linha separadora
             for (int i = 0; i < colCount; i++)
-            {
                 sb.Append(new string('-', colWidths[i])).Append("  ");
-            }
+            
             sb.AppendLine();
 
             // Linhas

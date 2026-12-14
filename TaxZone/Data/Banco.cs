@@ -247,6 +247,7 @@ namespace TaxZone.Data
                         TIPO AS TIPO, 
                         QTD_SIFAR AS QTD_SIFAR,
                         QTD_TAX AS QTD_TAX, 
+                        
                         STATUS AS STATUS
                   FROM comparativo_notas
                  WHERE ano = @ano

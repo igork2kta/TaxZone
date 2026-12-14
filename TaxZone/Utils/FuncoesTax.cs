@@ -1,13 +1,14 @@
 ﻿using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas.Parser;
 using System.Data;
-using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using TaxZone.Data;
 using TaxZone.DTO;
 using TaxZone.Infrastructure;
 using TaxZone.Services;
+using static iText.IO.Image.Jpeg2000ImageData;
 
 namespace TaxZone.Utils
 {
@@ -59,7 +60,7 @@ namespace TaxZone.Utils
             RetornoOperacao retorno = new RetornoOperacao(true, $"Concluído! {resultado.Count} notas encontradas na diferença.");
 
             if (gerarArquivo)
-                CsvClass.WriteIntListToCsv(resultado, fracionar);
+                CsvClass.WriteIntListToCsv(resultado, fracionar, defaultFileName: CsvClass.ObterNomePadrao("ITENS", empresa));
             
             else
                 retorno = Util.DividirValoresAreaTransferencia(resultado, fracionar);
@@ -156,7 +157,6 @@ namespace TaxZone.Utils
 
             List<string> resultado = buffer.ToString()
                     .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Concat(buffer.ToString().Split(',', StringSplitOptions.RemoveEmptyEntries))
                     .Select(x => x.Trim())
                     .Distinct()
                     .ToList();
@@ -165,7 +165,7 @@ namespace TaxZone.Utils
             RetornoOperacao retorno = new RetornoOperacao(true, $"Concluído! {totalNotas} notas encontradas no buraco.");
 
             if (Globais.gerarArquivo)
-                CsvClass.WriteListToCsv(resultado, Globais.fracionarValores);
+                CsvClass.WriteListToCsv(resultado, Globais.fracionarValores, defaultFileName: CsvClass.ObterNomePadrao("BURACO", empresa));
             
             else
                 retorno = Util.DividirValoresAreaTransferencia(resultado, Globais.fracionarValores);
@@ -185,48 +185,6 @@ namespace TaxZone.Utils
 
             return retorno;
 
-        }
-
-
-        public static void PendenciaProcessamento(string tipoPendencia, string empresa, bool arq_temporario)
-        {
-            BancoDTO banco = Empresa.GetBancoMsa(empresa);
-            if (banco is null) return;
-                       
-            string notas = "", query = "", condicao = "";
-            switch (tipoPendencia)
-            {
-                case "Notas":
-                case "Canceladas":
-                    if(arq_temporario)
-                        notas = CsvClass.CopiarNotas(0, Config.PathArquivoTemporario + "\\scriptTemporario.csv");
-                    else
-                        notas = CsvClass.CopiarNotas(0);
-
-                    condicao = Util.DividirValoresIn(notas, "num_docfis", false);
-                    query = Queries.pendentesSafx42 + " AND (" + condicao + ")";
-                    break;
-                case "Itens":
-                    if (arq_temporario)
-                        notas = CsvClass.CopiarNotas(0, Config.PathArquivoTemporario + "\\scriptTemporario.csv");
-                    else
-                        notas = CsvClass.CopiarNotas(0);
-
-                    condicao = Util.DividirValoresIn(notas, "num_docfis", false);
-                    query = Queries.pendentesSafx43 + " AND (" + condicao + ")";
-                    break;
-               
-            }
-
-            if (string.IsNullOrEmpty(notas))
-            {
-                MessageBox.Show("Nenhuma nota encontrada", "Atenção", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            DataTable pendentes = DataAccess.ExecuteQuery(Config.DatabaseUserMsa, Config.DatabasePasswordMsa, banco.database, banco.owner, query);
-
-            MessageBox.Show($"{pendentes.Rows.Count} notas pendentes!", "Atenção", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
 
@@ -290,7 +248,7 @@ namespace TaxZone.Utils
 
             if (gerarArquivo)
             {
-                CsvClass.WriteListToCsv(valores, fracionar, pathSaida);
+                CsvClass.WriteListToCsv(valores, fracionar, pathSaida, CsvClass.ObterNomePadrao("PESSOA", empresa));
             }
    
             else
@@ -393,7 +351,8 @@ namespace TaxZone.Utils
                     buffer.Remove(buffer.Length - 3, 1); //remove a ultima virgula, -3 porque o appendline adiciona \n no final
 
                 if(gerarArquivo)
-                      CsvClass.WriteListToCsv(listaTaxas, false, pathSaida + "_taxas");
+                      CsvClass.WriteListToCsv(listaTaxas, false, string.IsNullOrWhiteSpace(pathSaida) ? null : pathSaida + "_taxas",
+                          CsvClass.ObterNomePadrao("TAXA", empresa));
                 else
                 {
                     Clipboard.SetText(buffer.ToString());
@@ -418,7 +377,8 @@ namespace TaxZone.Utils
                     buffer.Remove(buffer.Length - 3, 1); //remove a ultima virgula, -3 porque o appendline adiciona \n no final
 
                 if (gerarArquivo)
-                    CsvClass.WriteListToCsv(listaProdutos, false, pathSaida + "_produtos");
+                    CsvClass.WriteListToCsv(listaProdutos, false, string.IsNullOrWhiteSpace(pathSaida) ? null : pathSaida + "_produtos",
+                        CsvClass.ObterNomePadrao("PRODUTO", empresa));
 
                 else
                 {
@@ -513,7 +473,7 @@ namespace TaxZone.Utils
 
             RetornoOperacao retorno = new RetornoOperacao(true, $"Concluído! {faltando.Count} notas encontradas na diferença.");
             if (gerarArquivo)
-                CsvClass.WriteIntListToCsv(faltando, fracionar);
+                CsvClass.WriteIntListToCsv(faltando, fracionar, defaultFileName: CsvClass.ObterNomePadrao("CANCELADAS", empresa));
             else
                 retorno = Util.DividirValoresAreaTransferencia(faltando, fracionar);
 
@@ -554,130 +514,7 @@ namespace TaxZone.Utils
             return resultado.DefaultView.ToTable();
         }
 
-        public static async Task GetQuantidadeNotas(DateTime periodoIni, DateTime periodoFin, string empresa, bool mostrarNaTela, 
-            bool arquivoTemporario, bool popularTabela, string local, bool incluidasHoje, bool mesAberto)
-        {
-            try
-            {
-                SaveFileDialog salvarDialog = new SaveFileDialog();
-
-                int taskCount = 1;
-                if (empresa == "TODAS") taskCount = 9;
-
-                NotificationService.AtualizarStatusQtdNotas(
-                            $"Iniciando consulta...",
-                            1);
-
-                int tarefasConcluidas = 0;
-
-                var tasks = new List<Task<DataTable>>();
-
-                for (int i = 0; i < taskCount; i++)
-                {
-                    BancoDTO banco = null;
-                    string query = "", user = "", password = "";
-                    string filtroIncluidasHoje = "";
-                    string empresaConsulta = taskCount > 1 ? Empresa.ListaEmpresas[i].ToString() : empresa;
-
-                    if (local == "MSA")
-                    {
-                        banco = Empresa.GetBancoMsa(empresaConsulta);
-
-                        if (!incluidasHoje)
-                        {
-                            filtroIncluidasHoje = $"AND DTH_INCLUSAO < to_date('{DateTime.Now.ToString("dd/MM/yyyy")}', 'DD/MM/YYYY')";
-                        }
-                    }
-                    else if (local == "SIFAR")
-                    {
-                        banco = Empresa.GetBancoFar(empresaConsulta);
-
-                        if (mesAberto)
-                            query = string.Format(Queries.qtdNotasFarMesAberto, periodoIni.ToString("dd/MM/yyyy"), periodoFin.ToString("dd/MM/yyyy"), empresaConsulta);
-                        else
-                            query = string.Format(Queries.qtdNotasFarMesFechado, periodoIni.Month.ToString("00"), periodoFin.Year, empresaConsulta);
-
-
-
-
-                        user = Config.DatabaseUserFar;
-                        password = Config.DatabasePasswordFar;
-                    }
-
-                    if (banco is null) return;
-
-                    string serviceName = banco.database;
-                    string session = banco.owner;
-
-                    tasks.Add(Task.Run(async () =>
-                    {
-                        DataTable resultado = local == "MSA"
-                            ? await ConsultarQuantidadeMsaAsync(banco, empresaConsulta, periodoIni, periodoFin, filtroIncluidasHoje)
-                            : DataAccess.ExecuteQuery(user, password, serviceName, session, query);
-
-                        int concluidas = Interlocked.Increment(ref tarefasConcluidas);
-                        int progresso = concluidas * 100 / taskCount;
-
-                        NotificationService.AtualizarStatusQtdNotas(
-                            $"Consultando {concluidas}/{taskCount}",
-                            progresso);
-
-                        return resultado;
-                    }));
-                }
-
-                DataTable qtd_notas = new();
-
-                DataTable[] resultados = await Task.WhenAll(tasks);
-
-                foreach (var tabela in resultados)
-                {
-                    if (tabela != null)
-                        qtd_notas.Merge(tabela);
-                }
-
-                if (qtd_notas.Rows.Count == 0)
-                {
-                    MessageBox.Show("Falha ao consultar dados!", "Erro!", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-
-                if (mostrarNaTela)
-                {
-                    Util.MostrarDataTable(qtd_notas);
-                }
-                else if (popularTabela)
-                {
-                    Banco.AtualizarQtdSifar(qtd_notas, periodoIni.Year, periodoIni.Month);
-                }
-                else
-                {
-                    string filename;
-                    if (!arquivoTemporario)
-                        filename = salvarDialog.FileName;
-                    else
-                        filename = "C:\\Temp\\TaxZone\\qtd_notas.csv";
-
-                    CsvClass.WriteDataTableToCsv(qtd_notas, filename);
-
-                    var resposta = MessageBox.Show("Extração Finalizada! Deseja abrir o arquivo?", "Pronto!", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                    if (resposta == DialogResult.Yes)
-                    {
-                        Process.Start(new ProcessStartInfo(filename) { UseShellExecute = true });
-                    }
-                }
-            }
-            finally
-            {
-                //Encerra a notificação
-                NotificationService.AtualizarStatusQtdNotas(
-                            $"Finalizado",
-                            100);
-            }
-            
-        }
-
-        public static async Task GetQuantidadeNotasFar(DateTime periodoIni, DateTime periodoFin, List<string> empresas, bool mostrarNaTela, string local, bool mesAberto, bool popularTabela, IProgress<Progresso>? progresso = null)
+        public static async Task<RetornoOperacao> GetQuantidadeNotasFar(DateTime periodoIni, DateTime periodoFin, List<string> empresas, bool mostrarNaTela, string local, bool mesAberto, bool popularTabela, IProgress<Progresso>? progresso = null)
         {
             try
             {
@@ -693,7 +530,6 @@ namespace TaxZone.Utils
                 {
                     BancoDTO banco = null;
                     string query = "", user = "", password = "";
-
 
                     if (local == "MSA")
                     {
@@ -712,16 +548,13 @@ namespace TaxZone.Utils
                         password = Config.DatabasePasswordFar;
                     }
 
-                    if (banco is null) return;
-
-                    string serviceName = banco.database;
-                    string session = banco.owner;
+                    if (banco is null) return new RetornoOperacao(false, $"Falha ao recuperar banco para empresa {empresa}");
 
                     tasks.Add(Task.Run(async () =>
                     {
                         DataTable resultado = local == "MSA"
                             ? await ConsultarQuantidadeMsaAsync(banco, empresa, periodoIni, periodoFin)
-                            : DataAccess.ExecuteQuery(user, password, serviceName, session, query);
+                            : DataAccess.ExecuteQuery(user, password, banco.database, banco.owner, query);
 
                         int concluidas = Interlocked.Increment(ref tarefasConcluidas);
                         int porcentagem = concluidas * 100 / taskCount;
@@ -760,11 +593,9 @@ namespace TaxZone.Utils
                 }
 
                 if (qtd_notas.Rows.Count == 0)
-                {
-                    MessageBox.Show("Falha ao consultar dados!", "Erro!", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-
+                    return new RetornoOperacao(false, "Falha, nenhum dado recuperado!");
+                
+                string? arquivoGerado = null;
 
                 if (mostrarNaTela)
                     Util.MostrarDataTable(qtd_notas);
@@ -777,19 +608,130 @@ namespace TaxZone.Utils
                     string filename = "C:\\Temp\\TaxZone\\qtd_notas.csv";
 
                     CsvClass.WriteDataTableToCsv(qtd_notas, filename);
-
-                    var resposta = MessageBox.Show("Extração Finalizada! Deseja abrir o arquivo?", "Pronto!", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                    if (resposta == DialogResult.Yes)
-                    {
-                        Process.Start(new ProcessStartInfo(filename) { UseShellExecute = true });
-                    }
+                    arquivoGerado = filename;
                 }
+
+                return new RetornoOperacao(true, "Extração finalizada!", arquivoGerado);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ocorreu um erro: {ex.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return new RetornoOperacao(false, $"Ocorreu um erro: {ex.Message}");
             }
 
+        }
+
+        public static void ProgramarEAguardarRelatorioTax(List<string> empresas,)
+        {
+            var tasks = empresas.Select(async empresa =>
+            {
+                using var status = new StatusTask(statusStrip, $"Empresa {empresa}");
+                var progresso = new Progress<Progresso>(status.Atualizar);
+
+                TaxContext context = ApiTax.GetContext(empresa);
+
+                TaxApiResponse response = await ApiTax.ProgramarRelatorio(context, parametros, progresso);
+                int qtd = Interlocked.Increment(ref concluidas);
+
+                if (!response.Success)
+                    MessageBox.Show($"Falha ao programar relatório para a empresa {empresa}: {response.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+                return response.Success;
+            });
+
+            bool[] resultados = await Task.WhenAll(tasks);
+
+            if (resultados.Any(r => !r))
+            {
+                //var response = MessageBox.Show("Houveram falhas ao programar alguns relatórios, deseja continuar?", "Erro", MessageBoxButtons.OKCancel, MessageBoxIcon.Error);
+                //if (response == DialogResult.Cancel)
+                return;
+            }
+
+            using var status = new StatusTask(statusStrip, "");
+            IProgress<Progresso> progresso = new Progress<Progresso>(status.Atualizar);
+
+            await BuscarRelatoriosAsync(empresas, progresso);
+
+            int ano = dtp_periodo_inicio.Value.Year;
+            int mes = dtp_periodo_inicio.Value.Month;
+
+            await Task.Run(() =>
+            {
+                progresso.Report(new Progresso("Atualizando valores", 1));
+
+                using var con = Banco.Conexao();
+                con.Open();
+                using var transaction = con.BeginTransaction();
+
+                int arquivos = Directory.GetFiles(Config.PathArquivoTemporario, "*.pdf").Count();
+                int concluidos = 0;
+                foreach (string arquivo in Directory.GetFiles(Config.PathArquivoTemporario, "*.pdf"))
+                {
+
+                    string nome = Path.GetFileNameWithoutExtension(arquivo);
+
+                    int indice = nome.IndexOf('_');
+                    if (indice < 0)
+                        continue;
+
+                    string tipo = nome.Substring(0, indice);
+                    string empresa = nome.Substring(indice + 1);
+
+                    using PdfReader reader = new PdfReader(arquivo);
+                    using PdfDocument pdf = new PdfDocument(reader);
+
+                    for (int i = 1; i <= pdf.GetNumberOfPages(); i++)
+                    {
+                        string texto = PdfTextExtractor.GetTextFromPage(pdf.GetPage(i));
+
+                        foreach (string linha in texto.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            int estabelecimento = 0;
+                            decimal quantidade = 0;
+                            if (tipo == "ICMS")
+                            {
+                                Match match = Regex.Match(
+                                    linha.Trim(),
+                                    @"^\d+\s*\|\s*(\d+)\s*\|.*\|\s*([\d.,]+)$");
+
+                                if (!match.Success)
+                                    continue;
+
+                                estabelecimento = int.Parse(match.Groups[1].Value);
+
+                                quantidade = decimal.Parse(
+                                    match.Groups[2].Value,
+                                    CultureInfo.GetCultureInfo("pt-BR"));
+
+                            }
+                            else
+                            {
+                                Match match = Regex.Match(
+                                    linha.Trim(),
+                                    @"^(\d+)\s*\|\s*(\d+)$");
+
+                                if (!match.Success)
+                                    continue;
+
+                                estabelecimento = int.Parse(match.Groups[1].Value);
+                                quantidade = int.Parse(match.Groups[2].Value);
+
+                            }
+                            Thread.Sleep(1000);
+                            Banco.AtualizarQtdTax(ano, mes, empresa, tipo, estabelecimento, quantidade, con, transaction);
+
+                        }
+
+                    }
+                    concluidos++;
+                    progresso.Report(new Progresso($"Atualizando valores {concluidos}/{arquivos}", (int)((double)concluidos / arquivos * 100)));
+                }
+
+                progresso.Report(new Progresso($"Concluido", 100));
+
+                transaction.Commit();
+
+            });
         }
     }
 }

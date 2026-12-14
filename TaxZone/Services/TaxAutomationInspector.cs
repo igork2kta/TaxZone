@@ -9,7 +9,7 @@ namespace TaxZone.Services
         public static async void Start()
         {
             //Faz login
-            string cookie = await ApiTax.GetCookie(Config.UsuarioTax, Config.SenhaTax, true);
+            string cookie = await TaxBrowserWindow.GetCookieRapidoAsync(Config.UsuarioTax, Config.SenhaTax);
             Config.Cookie = cookie;
 
             //Consulta os logs de importação do Tax Automation
@@ -70,8 +70,6 @@ namespace TaxZone.Services
 
             foreach (var resultado in resultados)
             {
-                
-
                 if (resultado != null && resultado.Success)
                 {
                     int row = 1;
@@ -150,17 +148,25 @@ namespace TaxZone.Services
 
                     if (!erro)
                         Logger.Log(resultado.Empresa, $"Não foram encontrados erros nos processos de importação!");
-
                 }
                 else
                 {
                     Logger.Log("GERAL", $"Falha ao buscar logs. {resultado.Message}");
-                }
-
-                
+                }    
             }
 
             return empresasComErro;
+        }
+
+        
+
+        public static void ComparaNotas(DateTime periodoIni, DateTime periodoFin)
+        {
+            var qtd_far = FuncoesTax.GetQuantidadeNotasFar(periodoIni, periodoFin, Empresa.ListaEmpresas, false, "MSA", true, true);
+
+
+            
+
         }
     }
 }

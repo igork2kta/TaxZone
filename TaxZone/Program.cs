@@ -54,8 +54,8 @@ namespace TaxZone
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
-            Application.ApplicationExit += (_, _) => ApiTax.DisposeBrowserSession();
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => ApiTax.DisposeBrowserSession();
+            Application.ApplicationExit += (_, _) => TaxBrowserWindow.Dispose();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => TaxBrowserWindow.Dispose();
             if (args.Any(x => x.Equals("inspector", StringComparison.OrdinalIgnoreCase)))
             {
                 Globais.inspector = true;

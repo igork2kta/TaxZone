@@ -38,7 +38,6 @@ namespace TaxZone
             pb_loading.Visible = true;
             lbl_loading_percentage.Visible = true;
 
-            string status = " ";
             string estabelecimento = string.Empty;
             if (cb_estabelecimento.SelectedIndex != 0) estabelecimento = cb_estabelecimento.Text;
 

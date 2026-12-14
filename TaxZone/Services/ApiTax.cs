@@ -1,5 +1,4 @@
-﻿using Microsoft.Playwright;
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,17 +11,8 @@ namespace TaxZone.Services
     {
         public static List<TaxContext> contextos = new();
 
-        private static readonly HttpClient _client = new HttpClient();
-        private static readonly SemaphoreSlim _browserLock = new(1, 1);
-        private static IPlaywright? _playwright;
-        private static IBrowser? _browser;
-        private static IBrowserContext? _browserContext;
-        private static IPage? _browserPage;
-        private static bool _browserHeadless;
-        private static string? _browserUrl;
-        private static Cookie[]? _fastLoginCookies;
-
-
+        // Config.Cookie is the session source; do not merge cookies retained from earlier logins.
+        private static readonly HttpClient _client = new(new HttpClientHandler { UseCookies = false });
         public static TaxContext GetContext(string empresa)
         {
             TaxContext? context = contextos.FirstOrDefault(x => x.Empresa == empresa);
@@ -38,268 +28,6 @@ namespace TaxZone.Services
         public static void ResetContext()
             => contextos.Clear();
         
-
-        public static async Task<string> GetCookie(string usuario,string senha,bool headless = false)
-        {
-            await _browserLock.WaitAsync();
-            try
-            {
-                await CloseBrowserSessionAsync();
-                try
-                {
-                    await CreateBrowserSessionAsync(headless);
-                    string cookie = await LoginAsync(_browserContext!, usuario, senha);
-                    _browserUrl = "https://www.onesourcetax.com/platform/home";
-                    await _browserContext!.UnrouteAsync("**/*");
-                    if (!headless)
-                        await TaxBrowserWindow.SetVisibleAsync(_browser!, false);
-                    return cookie;
-                }
-                catch
-                {
-                    await CloseBrowserSessionAsync();
-                    throw;
-                }
-            }
-            finally
-            {
-                _browserLock.Release();
-            }
-        }
-
-        public static async Task<string> GetCookieRapido(string usuario, string senha)
-        {
-            await _browserLock.WaitAsync();
-            try
-            {
-                var session = await TaxFastLogin.LoginAsync(usuario, senha);
-                var browserCookies = session.GetAllCookies().Cast<System.Net.Cookie>()
-                    .Select(cookie => new Cookie
-                    {
-                        Name = cookie.Name,
-                        Value = cookie.Value,
-                        Domain = cookie.Domain,
-                        Path = cookie.Path,
-                        Secure = cookie.Secure,
-                        HttpOnly = cookie.HttpOnly,
-                        Expires = cookie.Expires == DateTime.MinValue
-                            ? -1
-                            : (float)new DateTimeOffset(cookie.Expires.ToUniversalTime()).ToUnixTimeSeconds()
-                    }).ToArray();
-
-                await CloseBrowserSessionAsync();
-                _fastLoginCookies = browserCookies;
-                return session.GetCookieHeader(new Uri("https://www.onesourcetax.com/amer1/oms-taxone-11/ws/"));
-            }
-            finally
-            {
-                _browserLock.Release();
-            }
-        }
-
-        public static async Task OpenTaxBrowserAsync()
-        {
-            await _browserLock.WaitAsync();
-            try
-            {
-                if (_fastLoginCookies != null && (_browser?.IsConnected != true || _browserContext == null))
-                {
-                    var cookies = _fastLoginCookies;
-                    await CloseBrowserSessionAsync();
-                    try
-                    {
-                        await CreateBrowserSessionAsync(false);
-                        await _browserContext!.AddCookiesAsync(cookies);
-                        _browserUrl = "https://www.onesourcetax.com/platform/home";
-                        _fastLoginCookies = cookies;
-                    }
-                    catch
-                    {
-                        await CloseBrowserSessionAsync();
-                        _fastLoginCookies = cookies;
-                        throw;
-                    }
-                }
-
-                if (_browser?.IsConnected != true || _browserContext == null || _browserUrl == null)
-                    throw new InvalidOperationException("Faça login pelo botão Login antes de abrir o Tax. Se o navegador foi fechado, faça login novamente.");
-
-                if (_browserHeadless)
-                {
-                    string storageState = await _browserContext.StorageStateAsync();
-                    string url = _browserUrl;
-                    await CloseBrowserSessionAsync();
-                    try
-                    {
-                        await CreateBrowserSessionAsync(false, storageState);
-                        _browserUrl = url;
-                    }
-                    catch
-                    {
-                        await CloseBrowserSessionAsync();
-                        throw;
-                    }
-                }
-
-                if (_browserPage == null || _browserPage.IsClosed)
-                    _browserPage = await _browserContext!.NewPageAsync();
-
-                await _browserPage.GotoAsync(_browserUrl, new()
-                {
-                    WaitUntil = WaitUntilState.DOMContentLoaded
-                });
-                await TaxBrowserWindow.SetVisibleAsync(_browser!, true);
-                await _browserPage.BringToFrontAsync();
-                _fastLoginCookies = null;
-            }
-            finally
-            {
-                _browserLock.Release();
-            }
-        }
-
-        private static async Task CreateBrowserSessionAsync(bool headless, string? storageState = null)
-        {
-            var uiContext = SynchronizationContext.Current
-                ?? throw new InvalidOperationException("Abra o navegador do Tax pela interface do aplicativo.");
-
-            _playwright = await Playwright.CreateAsync();
-            _browser = await _playwright.Chromium.LaunchAsync(new()
-            {
-                Channel = "msedge",
-                Headless = headless
-            });
-            _browserContext = await _browser.NewContextAsync(new()
-            {
-                StorageState = storageState,
-                ViewportSize = ViewportSize.NoViewport,
-                AcceptDownloads = true
-            });
-            _browserContext.Page += (_, page) =>
-                page.Download += (_, download) =>
-                    uiContext.Post(async _ => await SaveBrowserDownloadAsync(download), null);
-            _browserHeadless = headless;
-        }
-
-        private static async Task SaveBrowserDownloadAsync(IDownload download)
-        {
-            try
-            {
-                using var dialog = new SaveFileDialog
-                {
-                    Title = "Salvar download do Tax",
-                    FileName = Path.GetFileName(download.SuggestedFilename),
-                    InitialDirectory = Config.DiretorioPadraoSaida,
-                    Filter = "Todos os arquivos (*.*)|*.*",
-                    OverwritePrompt = true
-                };
-
-                if (dialog.ShowDialog() != DialogResult.OK)
-                {
-                    await download.CancelAsync();
-                    return;
-                }
-
-                await download.SaveAsAsync(dialog.FileName);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, "Erro no download do Tax", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private static async Task CloseBrowserSessionAsync()
-        {
-            try
-            {
-                if (_browser != null)
-                    await _browser.CloseAsync();
-            }
-            finally
-            {
-                DisposeBrowserSession();
-            }
-        }
-
-        public static void DisposeBrowserSession()
-        {
-            _playwright?.Dispose();
-            _playwright = null;
-            _browser = null;
-            _browserContext = null;
-            _browserPage = null;
-            _browserUrl = null;
-            _browserHeadless = false;
-            _fastLoginCookies = null;
-        }
-
-        private static async Task<string> LoginAsync(IBrowserContext context, string usuario, string senha)
-        {
-            const string url = "https://www.onesourcetax.com/auth/signin?OSTarget=https:%2F%2Fwww.onesourcetax.com";
-           
-            // Bloqueia recursos que não são necessários para login/navegação
-            await context.RouteAsync("**/*", async route =>
-            {
-                var request = route.Request;
-                var resourceType = request.ResourceType;
-
-                if (resourceType is "image"
-                    or "font"
-                    or "media")
-                {
-                    await route.AbortAsync();
-                    return;
-                }
-
-                await route.ContinueAsync();
-            });
-
-            var page = await context.NewPageAsync();
-            _browserPage = page;
-
-
-            // Aumente/diminua conforme o comportamento do site
-            page.SetDefaultTimeout(60000);
-
-            await page.GotoAsync(url, new()
-            {
-                //WaitUntil = WaitUntilState.DOMContentLoaded
-                WaitUntil = WaitUntilState.NetworkIdle
-            });
-
-            await page.GetByRole(AriaRole.Button, new() { Name = "Thomson Reuters sign-in" }).ClickAsync();
-            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).ClickAsync();
-            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).FillAsync(usuario);
-            await page.GetByRole(AriaRole.Textbox, new() { Name = "E-mail" }).PressAsync("Enter");
-            await page.GetByRole(AriaRole.Button, new() { Name = "Entrar" }).ClickAsync();
-            await page.GetByRole(AriaRole.Textbox, new() { Name = "Senha" }).ClickAsync();
-            await page.GetByRole(AriaRole.Textbox, new() { Name = "Senha" }).FillAsync(senha);
-            await page.GetByRole(AriaRole.Button, new() { Name = "Entrar" }).ClickAsync();
-            await page.GotoAsync("https://www.onesourcetax.com/platform/home",
-                new()
-                {
-                    //WaitUntil = WaitUntilState.NetworkIdle
-                    WaitUntil = WaitUntilState.DOMContentLoaded
-                });
-            await page.GetByRole(AriaRole.Button, new() { Name = "Open TAX ONE" }).ClickAsync();
-            await page.GetByRole(AriaRole.Gridcell, new() { Name = "-EMR" }).ClickAsync();
-
-            await page.FrameLocator("#iframe-app-container")
-                .Locator("input[aria-label=\"Select Here\"]:visible")
-                .First
-                .WaitForAsync(new()
-                {
-                    State = WaitForSelectorState.Visible,
-                    Timeout = 60000
-                });
-           
-            var cookies = await context.CookiesAsync();
-
-            return string.Join(
-                "; ",
-                cookies.Select(c => $"{c.Name}={c.Value}")
-            );
-        }
 
         public static async Task<bool> RenewCookie()
         {
@@ -327,6 +55,7 @@ namespace TaxZone.Services
                 return false;
             }
         }
+
         public static void AddHeaders(HttpRequestMessage request, string empresa)
         {
             request.Headers.Add("Cookie", Config.Cookie);
@@ -335,6 +64,9 @@ namespace TaxZone.Services
 
         internal static void AddTaxHeaders(HttpRequestMessage request, string empresa)
         {
+            // Match the official WebMap client's product requests.
+            if (request.RequestUri?.AbsolutePath.Contains("/ws/", StringComparison.Ordinal) == true)
+                request.Headers.Add("WM", "true");
             request.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
             request.Headers.Add("Accept", "application/json, text/plain, */*");
             request.Headers.Add("x-taxautomation-tenant", Empresa.GetUsuarioTaxAutomation(empresa));
@@ -736,7 +468,7 @@ namespace TaxZone.Services
                 return;
 
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 throw;
             }
